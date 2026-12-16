@@ -94,7 +94,8 @@ test("a bare-function __ event handler receives the v2 context object", async ()
   assert.equal(context.event.type, "click");
   assert.equal(context.imports, null);
   assert.equal(context.elements, v2);
-  assert.deepEqual(Object.keys(context.core).sort(), ["Bind", "Handle", "Import", "InView"]);
+  assert.deepEqual(Object.keys(context.materiajs).sort(), ["Bind", "Handle", "Import", "InView"]);
+  assert.equal(context.core, undefined);
 });
 
 test("Handle passes plain imports and resolves Import helpers", async () => {
@@ -163,15 +164,15 @@ test("__keydown:Key and __clickOutside handlers receive the v2 context object", 
   assert.equal(outsideContext.elements, v2);
 });
 
-test("Bind handlers can use Handle from core", async () => {
-  let core;
+test("Bind handlers can use Handle from materiajs", async () => {
+  let helpers;
   materia.render(
-    new v2.Div({ $textContent: Bind("name", ({ data, core: c }) => ((core = c), data)) }),
+    new v2.Div({ $textContent: Bind("name", ({ data, materiajs: c }) => ((helpers = c), data)) }),
     "#app"
   );
 
   assert.equal(typeof Handle, "function");
-  assert.equal(core.Handle, Handle);
+  assert.equal(helpers.Handle, Handle);
 });
 
 test("a Handle on an element inside $children that also holds a Bind keeps working", async () => {
@@ -280,7 +281,7 @@ test("re-rendering a bound list does not pile up handlers for removed items", as
   materia.set("rows", ["x"]);
   materia.render(
     new v2.Ul({
-      $children: Bind("rows", ({ data, elements: { Li }, core: { Bind } }) =>
+      $children: Bind("rows", ({ data, elements: { Li }, materiajs: { Bind } }) =>
         data.map(() => new Li({ $textContent: Bind("label") }))
       ),
     }),
@@ -331,7 +332,7 @@ test("a handler whose element was removed is dropped on its next update", async 
   materia.set("cellLabel", "x");
   materia.render(
     new v2.Ul({
-      $children: Bind("cells", ({ data, elements: { Li, Span }, core: { Bind } }) =>
+      $children: Bind("cells", ({ data, elements: { Li, Span }, materiajs: { Bind } }) =>
         data.map(() => new Li({ $children: [new Span({ $textContent: Bind("cellLabel") })] }))
       ),
     }),

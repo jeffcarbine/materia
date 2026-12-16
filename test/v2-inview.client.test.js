@@ -274,7 +274,7 @@ test("elements removed by a re-render or by destroy() stop being observed", asyn
   materia.set("rows", ["a"]);
   const list = show(
     new v2.Ul({
-      $children: Bind("rows", ({ data, elements: { Li }, core: { InView } }) =>
+      $children: Bind("rows", ({ data, elements: { Li }, materiajs: { InView } }) =>
         data.map((row) => new Li({ $classList: ["row", InView("fade-in")], $textContent: row }))
       ),
     })
@@ -359,8 +359,8 @@ test("InView values returned by a Bind handler work and do not pile up on re-ren
   materia.set("tabs", ["x"]);
   const div = show(
     new v2.Div({
-      $classList: Bind("tabs", ({ data, core: { InView } }) => ["tabs", InView(`count-${data.length}`)]),
-      $children: Bind("tabs", ({ data, elements: { B }, core: { InView } }) => data.map((tab) => InView(new B(tab)))),
+      $classList: Bind("tabs", ({ data, materiajs: { InView } }) => ["tabs", InView(`count-${data.length}`)]),
+      $children: Bind("tabs", ({ data, elements: { B }, materiajs: { InView } }) => data.map((tab) => InView(new B(tab)))),
     })
   );
 
@@ -382,7 +382,7 @@ test("InView values returned by a Bind handler work and do not pile up on re-ren
 
 test("an InView added to an element that is already in view reveals right away", async () => {
   materia.set("late", "a");
-  const div = show(new v2.Div({ $classList: ["base", InView("seen", { once: false })], $children: Bind("late", ({ data, core: { InView } }) => [InView(data)]) }));
+  const div = show(new v2.Div({ $classList: ["base", InView("seen", { once: false })], $children: Bind("late", ({ data, materiajs: { InView } }) => [InView(data)]) }));
 
   viewport.enter(div);
   assert.equal(div.textContent, "a");
@@ -411,7 +411,7 @@ test("an InView child removed by a re-render is ignored when the element later s
   const div = show(
     new v2.Div({
       $classList: [InView("watched", { once: false })],
-      $children: Bind("maybe", ({ data, core: { InView } }) => (data ? [InView("child")] : [])),
+      $children: Bind("maybe", ({ data, materiajs: { InView } }) => (data ? [InView("child")] : [])),
     })
   );
 
@@ -426,7 +426,7 @@ test("an InView child removed by a re-render is ignored when the element later s
 test("a re-render that changes an InView's margin stops the old observer watching the element", async () => {
   materia.set("gap", "10px");
   const div = show(
-    new v2.Div({ $classList: Bind("gap", ({ data, core: { InView } }) => [InView("x", { margin: data })]) })
+    new v2.Div({ $classList: Bind("gap", ({ data, materiajs: { InView } }) => [InView("x", { margin: data })]) })
   );
   assert.equal(viewport.observersFor(div)[0].options.rootMargin, "10px");
   viewport.enter(div);

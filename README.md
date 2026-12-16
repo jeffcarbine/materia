@@ -259,7 +259,7 @@ The handler receives one object:
 | `data` | The bound value (an array of values when binding multiple keys) |
 | `imports` | Whatever was passed as `Bind`'s second argument, with any `Import` helpers resolved to their modules |
 | `elements` | The v2 element library, so handlers can build elements without importing them |
-| `core` | `{ Bind, Import, Handle, InView }`, so handlers can create nested bindings, event handlers, and in-view values |
+| `materiajs` | `{ Bind, Import, Handle, InView }`, the same helpers you import from `materiajs`, so handlers can create nested bindings, event handlers, and in-view values |
 
 Handlers run on the server for the first render and again in the browser whenever the data changes. They must be self-contained: use the handler context instead of variables from the surrounding module, and pass outside values in through `imports`.
 
@@ -303,11 +303,11 @@ Only the bound part updates when the data changes; the static classes, styles, a
 
 ### Bound Children
 
-A `Bind` on `$children` returns an array of children, which is re-rendered whenever the data changes. Return an empty array to render nothing. Build the children with `elements` from the handler context, and use `core.Bind` to bind values inside them:
+A `Bind` on `$children` returns an array of children, which is re-rendered whenever the data changes. Return an empty array to render nothing. Build the children with `elements` from the handler context, and use `materiajs.Bind` to bind values inside them:
 
 ```js
 new Ul({
-  $children: Bind("todos", ({ data: todos, elements: { Li }, core: { Bind } }) =>
+  $children: Bind("todos", ({ data: todos, elements: { Li }, materiajs: { Bind } }) =>
     todos.map((todo, index) =>
       new Li({
         $classList: [Bind(`todos[${index}].done`, ({ data: done }) => (done ? "done" : ""))],
@@ -345,7 +345,7 @@ new Section({
   $children: Bind(
     ["user", "system"],
     [Import(Card, "/components/card.html.js"), isDevelopment],
-    ({ data: [user, system], imports: [Card, isDevelopment], elements: { Div }, core: { Bind } }) =>
+    ({ data: [user, system], imports: [Card, isDevelopment], elements: { Div }, materiajs: { Bind } }) =>
       isDevelopment
         ? [
             new Card({ $textContent: `${user.name}, age ${user.age}, theme ${system.theme}` }),
@@ -420,7 +420,7 @@ new Form({
 | `event` | The browser event |
 | `imports` | Whatever was passed to `Handle` as imports, with any `Import` helpers resolved (`null` without `Handle` imports) |
 | `elements` | The v2 element library |
-| `core` | `{ Bind, Import, Handle, InView }` |
+| `materiajs` | `{ Bind, Import, Handle, InView }`, the same helpers you import from `materiajs` |
 
 ### Event Imports with `Handle`
 
@@ -530,7 +530,7 @@ const materia = new MateriaJS({ data: {}, handlers: {}, triggers: {}, delegate: 
 
 - `InView(Bind(...))` holds the binding back: nothing is bound or shown until the element is in view, and from then on it updates live. While a `once: false` value is out of view, its updates wait until it's shown again.
 - A revealed value stays revealed when its property re-renders, so a bound `$classList` keeps a revealed `InView` class.
-- `InView` is in every handler's `core`, so `Bind` handlers can return `InView` values.
+- `InView` is in the `materiajs` helpers of every handler's context, so `Bind` handlers can return `InView` values.
 - A component instance inside `InView` needs nothing extra: it's built on the server and sent to the browser as is. A `Bind` handler inside `InView` that builds components still runs in the browser, so it needs the component through `Import`, like any other `Bind`:
 
 ```js
@@ -594,10 +594,10 @@ To migrate a view, switch its element import to `materiajs/v2/elements` and upda
 | `"data-user-id": 1` | `dataUserId: 1`, or `$dataset: { userId: 1 }` |
 | `binding: "name", textContent: (name) => name` | `$textContent: Bind("name", ({ data: name }) => name)` |
 | `pipe: { Card: "/card.js" }` | `Bind(key, Import(Card, "/card.js"), handler)` |
-| `(data, elements, pipe) => ...` | `({ data, elements, imports, core }) => ...` |
+| `(data, elements, pipe) => ...` | `({ data, elements, imports, materiajs }) => ...` |
 | `click: handler` | `__click: handler` |
 | `"keydown:Enter": handler` | `"__keydown:Enter": handler` |
-| `(target, pipe, elements, event) => ...` | `({ target, event, imports, elements, core }) => ...` |
+| `(target, pipe, elements, event) => ...` | `({ target, event, imports, elements, materiajs }) => ...` |
 | event `pipe: { fn: "/fn.js" }` | `__click: Handle(Import(fn, "/fn.js"), handler)` |
 | `preventDefault: "click"` | Not needed; Materia always prevents the default for events it handles |
 | `if: condition` | Leave the element out of `$children`, or return `[]` from a bound `$children` handler |

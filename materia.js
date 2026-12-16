@@ -84,7 +84,7 @@ export function Bind(binding, importsOrHandler, handler) {
  * wraps a binding handler. A bare function on a `__` event key is treated as
  * `Handle(fn)`.
  * @param {*|Function} importsOrHandler - The imports, or the handler when no imports are needed.
- * @param {Function} [handler] - The handler, called with `{ target, event, imports, elements, core }`.
+ * @param {Function} [handler] - The handler, called with `{ target, event, imports, elements, materiajs }`.
  * @returns {Object} A marked handle object.
  */
 export function Handle(importsOrHandler, handler) {
@@ -1303,7 +1303,7 @@ class MateriaJS {
           data,
           imports,
           elements: elements_v2,
-          core: { Bind, Import, Handle, InView },
+          materiajs: { Bind, Import, Handle, InView },
         });
 
     this.#setElementAttribute_v2(element, property, value);
@@ -2053,7 +2053,7 @@ class MateriaJS {
       event,
       imports: (await this.#v2ResolveStoredImports(imports)) ?? null,
       elements: elements_v2,
-      core: { Bind, Import, Handle, InView },
+      materiajs: { Bind, Import, Handle, InView },
     });
   }
 
@@ -3215,7 +3215,7 @@ class MateriaJS {
       data,
       imports,
       elements: elements_v2,
-      core: { Bind, Import, Handle, InView },
+      materiajs: { Bind, Import, Handle, InView },
     });
   }
 
