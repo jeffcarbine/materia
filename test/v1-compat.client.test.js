@@ -139,3 +139,51 @@ test("a legacy `clickOutside` handler runs for clicks anywhere on the page", asy
   assert.equal(clicks, 1);
   assert.equal(event.defaultPrevented, false);
 });
+
+/** A page that already watches for DOM changes when it loads. */
+const watchingPage = () =>
+  new MateriaJS({ data: {}, handlers: {}, triggers: {}, delegate: { "attributes:open": [] } });
+
+test("an `attributes:` handler receives the element, its pipe, and the mutation", async () => {
+  const calls = [];
+  watchingPage().render(
+    new el.Details({
+      id: "faq",
+      pipe: { topic: "billing" },
+      "attributes:open": (...args) => calls.push(args),
+    }),
+    "#app"
+  );
+
+  $("#faq").setAttribute("open", "");
+  await flush();
+
+  assert.equal(calls.length, 1);
+  const [target, pipe, mutation] = calls[0];
+  assert.equal(target, $("#faq"));
+  assert.equal(pipe.topic, "billing");
+  assert.equal(mutation.attributeName, "open");
+});
+
+test("a mutation handler works when it is the first on the page and rendered after load", async () => {
+  let runs = 0;
+  const page = new MateriaJS({ data: {}, handlers: {}, triggers: {}, delegate: {} });
+  page.render(new el.Details({ id: "late", "attributes:open": () => runs++ }), "#app");
+
+  $("#late").setAttribute("open", "");
+  await flush();
+
+  assert.equal(runs, 1);
+});
+
+test("a `clickOutside` handler still works after removed elements are cleaned up", async () => {
+  let clicks = 0;
+  watchingPage().render(new el.Div({ id: "dropdown", clickOutside: () => clicks++ }), "#app");
+
+  // Cleanup runs half a second after the page changes
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  click(document.body);
+  await flush();
+
+  assert.equal(clicks, 1);
+});

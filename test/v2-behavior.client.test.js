@@ -482,3 +482,87 @@ test("a form with a __reset handler still clears its fields", async () => {
   assert.equal($("#email").value, "");
   assert.equal(resets, 1);
 });
+
+test("an __attributes: handler runs only for its attribute on its own element", async () => {
+  let runs = 0;
+  materia.render(
+    new v2.Details({
+      id: "faq",
+      "__attributes:open": () => runs++,
+      $children: [new v2.Details({ id: "nested" })],
+    }),
+    "#app"
+  );
+
+  $("#faq").setAttribute("title", "FAQ");
+  $("#nested").setAttribute("open", "");
+  await flush();
+  assert.equal(runs, 0, "other attributes and elements should not count");
+
+  $("#faq").setAttribute("open", "");
+  await flush();
+  assert.equal(runs, 1);
+});
+
+test("a __childList handler runs when children are added", async () => {
+  const added = [];
+  materia.render(
+    new v2.Ul({
+      id: "messages",
+      __childList: ({ mutation }) => added.push(...mutation.addedNodes),
+    }),
+    "#app"
+  );
+
+  const message = document.createElement("li");
+  $("#messages").append(message);
+  await flush();
+
+  assert.deepEqual(added, [message]);
+});
+
+test("a mutation handler receives the v2 context object with its imports", async () => {
+  let context;
+  materia.render(
+    new v2.Details({
+      id: "context",
+      "__attributes:open": Handle({ topic: "billing" }, (received) => {
+        context = received;
+      }),
+    }),
+    "#app"
+  );
+
+  $("#context").setAttribute("open", "");
+  await flush();
+
+  assert.deepEqual(Object.keys(context ?? {}).sort(), [
+    "elements",
+    "imports",
+    "materiajs",
+    "mutation",
+    "target",
+  ]);
+  assert.equal(context.target, $("#context"));
+  assert.equal(context.mutation.attributeName, "open");
+  assert.deepEqual(context.imports, { topic: "billing" });
+  assert.equal(context.elements.Div, v2.Div);
+  assert.equal(context.materiajs.Bind, Bind);
+});
+
+test("an error in a mutation handler is logged and does not stop other handlers", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  let runs = 0;
+  const fails = () => {
+    throw new Error("broken handler");
+  };
+  materia.render(new v2.Details({ id: "broken", "__attributes:open": fails }), "#app");
+  materia.render(new v2.Details({ id: "working", "__attributes:open": () => runs++ }), "#app");
+
+  $("#broken").setAttribute("open", "");
+  $("#working").setAttribute("open", "");
+  await flush();
+
+  assert.equal(runs, 1);
+  assert.equal(logged.mock.calls.length, 1);
+});

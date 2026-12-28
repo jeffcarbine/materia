@@ -1391,7 +1391,7 @@ class MateriaJS {
       this.#delegate[event] = [];
 
       if (!isServer) {
-        this.#createEventListener(event);
+        this.#listenFor(event);
       }
     }
 
@@ -1770,6 +1770,15 @@ class MateriaJS {
         // mutation or if the element exists as a child
         // of the mutation
         if (mutationTarget.nodeType === 1 && mutationTarget === target) {
+          if (funcObj.v2) {
+            try {
+              await this.#v2RunHandler(func, target, { mutation }, funcObj.imports);
+            } catch (error) {
+              console.error("Error executing mutation handler:", error);
+            }
+            return;
+          }
+
           func(mutationTarget, pipe, mutation);
         }
       });
@@ -1781,18 +1790,21 @@ class MateriaJS {
    */
   #enableEventDelegation() {
     for (var event in this.#delegate) {
-      // if it is a mutation, then we don't need to register an event with the document
-      // because mutations are handled below by our mutationObserver
-      if (!this.#isValidMutation(event)) {
-        // then add a new event listener for that event
-        this.#createEventListener(event);
-      } else if (!this.#observingMutations) {
-        // then we need to start observing mutations
-        this.#observeMutations();
+      this.#listenFor(event);
+    }
+  }
 
-        // set the #observingMutations bool to true
-        this.#observingMutations = true;
-      }
+  /**
+   * Starts listening for a delegated event. Mutations share one observer, which
+   * starts with the first mutation handler, even if that is after page load.
+   * @param {string} event - The event or mutation to listen for.
+   */
+  #listenFor(event) {
+    if (!this.#isValidMutation(event)) {
+      this.#createEventListener(event);
+    } else if (!this.#observingMutations) {
+      this.#observeMutations();
+      this.#observingMutations = true;
     }
   }
 
@@ -2064,9 +2076,21 @@ class MateriaJS {
    * @returns {Promise<*>} The handler's return value.
    */
   async #v2RunEventHandler(handler, target, event, imports) {
+    return this.#v2RunHandler(handler, target, { event }, imports);
+  }
+
+  /**
+   * Runs a v2 event or mutation handler with its context object.
+   * @param {Function} handler - The handler.
+   * @param {Element|Document} target - The element the handler was registered on.
+   * @param {Object} trigger - What set it off: `{ event }` or `{ mutation }`.
+   * @param {*} imports - The stored `Handle` imports.
+   * @returns {Promise<*>} The handler's return value.
+   */
+  async #v2RunHandler(handler, target, trigger, imports) {
     return handler({
       target,
-      event,
+      ...trigger,
       imports: (await this.#v2ResolveStoredImports(imports)) ?? null,
       elements: elements_v2,
       materiajs: { Bind, Import, Handle, InView },
@@ -2713,7 +2737,10 @@ class MateriaJS {
 
     const eventName = key.slice(2);
     return (
-      this.#eventTypes.includes(eventName) || eventName.startsWith("keydown:")
+      validEvents.includes(eventName) ||
+      eventName.startsWith("keydown:") ||
+      eventName === "childList" ||
+      /^attributes:./.test(eventName)
     );
   }
 
@@ -3649,6 +3676,12 @@ class MateriaJS {
     for (const event in this.#delegate) {
       this.#delegate[event] = this.#delegate[event].filter((delegate) => {
         let delegateTarget = delegate.target;
+
+        // v1 `clickOutside` handlers belong to the document, not an element
+        if (delegateTarget === "document" || delegateTarget === document) {
+          return true;
+        }
+
         if (typeof delegateTarget === "string") {
           delegateTarget = document.querySelector(
             `[${DATA_DELEGATE_ID}="${delegateTarget}"]`

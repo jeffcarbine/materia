@@ -275,3 +275,20 @@ test("page data containing script tags or HTML comments reaches the browser unch
   const [literal] = startup.match(/(?<=const data = )JSON\.parse\(".*"\)(?=;)/);
   assert.equal(new Function(`return ${literal}`)().bio, bio);
 });
+
+test("v2 elements keep the supported mutation events and drop the others", () => {
+  const div = new v2.Div({
+    "__attributes:open": () => {},
+    __childList: () => {},
+    "__attributes:": () => {},
+    __characterData: () => {},
+    __subtree: () => {},
+  });
+
+  for (const key of ["__attributes:open", "__childList"]) {
+    assert.ok(key in div, `expected v2 element to keep "${key}"`);
+  }
+  for (const key of ["__attributes:", "__characterData", "__subtree"]) {
+    assert.equal(key in div, false, `v2 element should drop "${key}"`);
+  }
+});

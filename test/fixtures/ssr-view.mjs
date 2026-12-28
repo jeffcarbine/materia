@@ -4,7 +4,7 @@
  * triggers, and delegates a server-rendered page hands to the browser.
  */
 import MateriaJS, { Bind, Import, Handle } from "materiajs";
-import { Html, Head, Body, Main, H1, P, Section, Span, Ul, Button } from "materiajs/v2/elements";
+import { Html, Head, Body, Main, H1, P, Section, Span, Ul, Button, Details } from "materiajs/v2/elements";
 import { greet } from "./greeter.js";
 import { waitForServerDocument } from "../helpers.js";
 
@@ -45,6 +45,12 @@ const html = materia.render(
                     }),
                   }),
                 ],
+              }),
+              new Details({
+                id: "more",
+                "__attributes:open": Handle(Import(greet, greeterPath), ({ target, imports: greet }) => {
+                  target.title = greet("reader");
+                }),
               }),
               new P({
                 id: "actions",

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { installClientDom, flush } from "./helpers.js";
+import { greet } from "./fixtures/greeter.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/ssr-view.mjs", import.meta.url));
 const { html, state } = JSON.parse(execFileSync(process.execPath, [fixture], { encoding: "utf8" }));
@@ -77,4 +78,11 @@ test("a Handle inside a re-rendered $children keeps working after hydration", as
 
 test("a Bind with a single imported function re-renders after hydration", () => {
   assert.equal($("#greeting").textContent, "Hello, Grace");
+});
+
+test("a mutation handler with an Import works on a server-rendered page", async () => {
+  $("#more").setAttribute("open", "");
+  await flush();
+
+  assert.equal($("#more").title, greet("reader"));
 });

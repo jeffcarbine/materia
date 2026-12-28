@@ -39,7 +39,12 @@ export class Element {
     if (!key.startsWith("__")) return false;
 
     const eventName = key.slice(2);
-    return validEvents.includes(eventName) || eventName.startsWith("keydown:");
+    return (
+      validEvents.includes(eventName) ||
+      eventName.startsWith("keydown:") ||
+      eventName === "childList" ||
+      /^attributes:./.test(eventName)
+    );
   }
 
   handlePrimitiveParams(params) {
