@@ -433,3 +433,52 @@ test("an Import falls back to the module's default export", async () => {
 
   assert.equal(button.textContent, "Hi, Hedy");
 });
+
+test("a __click link does not navigate when a __clickOutside handler runs first", async () => {
+  const calls = [];
+  materia.render(new v2.Div({ __clickOutside: () => calls.push("outside") }), "#app");
+  materia.render(
+    new v2.A({ id: "link", href: "#elsewhere", __click: () => calls.push("link") }),
+    "#app"
+  );
+
+  const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+  $("#link").dispatchEvent(event);
+
+  // Checked before any waiting, because the browser follows the link right away
+  assert.equal(event.defaultPrevented, true);
+
+  await flush();
+  assert.deepEqual(calls, ["outside", "link"]);
+});
+
+test("a disabled element's handler does not run or block the default action", async () => {
+  let runs = 0;
+  materia.render(new v2.Button({ id: "off", disabled: true, __click: () => runs++ }), "#app");
+
+  const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+  $("#off").dispatchEvent(event);
+  await flush();
+
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(runs, 0);
+});
+
+test("a form with a __reset handler still clears its fields", async () => {
+  let resets = 0;
+  materia.render(
+    new v2.Form({
+      id: "signup",
+      __reset: () => resets++,
+      $children: [new v2.Input({ id: "email", name: "email" })],
+    }),
+    "#app"
+  );
+  $("#email").value = "ada@example.com";
+
+  $("#signup").reset();
+  await flush();
+
+  assert.equal($("#email").value, "");
+  assert.equal(resets, 1);
+});

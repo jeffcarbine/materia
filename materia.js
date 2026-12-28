@@ -1527,23 +1527,17 @@ class MateriaJS {
         eventArr = eventArr.concat(this.#delegate["keydown:" + key]);
       }
 
+      // the browser acts as soon as this function first awaits, so prevent
+      // default actions for every matching handler before running any of them
       for (const eventObj of eventArr) {
-        let { target, func, pipe, preventDefault, v2, imports, outside } =
-          eventObj;
+        if (!eventObj?.preventDefault) continue;
 
-        // if the target is a string, then we need to get the element
-        // and update the delegate
-        if (typeof target === "string") {
-          if (target === "document") {
-            target = document;
-          } else {
-            target = document.querySelector(
-              "[data-delegate-id=" + target + "]"
-            );
-          }
+        const match = this.#getDelegateMatch(event, eventObj);
+        if (match !== false && match.disabled !== true) event.preventDefault();
+      }
 
-          eventObj.target = target;
-        }
+      for (const eventObj of eventArr) {
+        let { func, pipe, preventDefault, v2, imports } = eventObj;
 
         // if the function is a stringified function, we need to parse it
         if (typeof func === "string") {
@@ -1553,9 +1547,7 @@ class MateriaJS {
 
         // check whether the element or its direct parent match
         // the key
-        let match = outside
-          ? this.#v2GetOutsideTarget(event, target)
-          : this.#getMatchingTarget(event, target);
+        let match = this.#getDelegateMatch(event, eventObj);
 
         // set the disabled bool
         let disabled = false;
@@ -1569,6 +1561,7 @@ class MateriaJS {
 
           // run the function and pass the target
           if (!disabled) {
+            // covers handlers an earlier one just added or enabled
             if (preventDefault) event.preventDefault();
 
             try {
@@ -1588,6 +1581,26 @@ class MateriaJS {
     } catch (error) {
       console.error("Error handling event:", error);
     }
+  }
+
+  /**
+   * Finds the element a delegate applies to for an event, first resolving a
+   * delegate target that is still an id from the server.
+   * @param {Event} event - The browser event.
+   * @param {Object} eventObj - The registered delegate.
+   * @returns {Element|Document|false} The matching element, or false if the event is not for it.
+   */
+  #getDelegateMatch(event, eventObj) {
+    if (typeof eventObj.target === "string") {
+      eventObj.target =
+        eventObj.target === "document"
+          ? document
+          : document.querySelector(`[data-delegate-id=${eventObj.target}]`);
+    }
+
+    return eventObj.outside
+      ? this.#v2GetOutsideTarget(event, eventObj.target)
+      : this.#getMatchingTarget(event, eventObj.target);
   }
 
   loadHandler() {
@@ -2028,7 +2041,8 @@ class MateriaJS {
 
   /**
    * Registers a v2 `__` event. Bare functions are normalized to `Handle(fn)`;
-   * v2 events always prevent the default action.
+   * v2 events prevent the default action, except `reset`, so a form that
+   * handles its reset still clears its fields.
    * @param {Element} element - The element the event is registered on.
    * @param {string} event - The event name, without the `__` prefix.
    * @param {Function|Object} value - A handler function or `Handle(...)` object.
@@ -2036,7 +2050,9 @@ class MateriaJS {
   #v2AddEventDelegate(element, event, value) {
     const { handler, imports } = this.#isHandle(value) ? value : Handle(value);
 
-    this.#addEventDelegate(element, event, handler, null, true, { imports });
+    this.#addEventDelegate(element, event, handler, null, event !== "reset", {
+      imports,
+    });
   }
 
   /**

@@ -9,6 +9,7 @@ import { installClientDom, flush } from "./helpers.js";
 installClientDom();
 const { default: MateriaJS } = await import("materiajs");
 const el = await import("materiajs/elements");
+const v2 = await import("materiajs/v2/elements");
 
 const materia = new MateriaJS({
   data: { name: "Ada", items: ["a"] },
@@ -19,6 +20,13 @@ const materia = new MateriaJS({
 window.Materia = materia;
 
 const $ = (selector) => document.querySelector(selector);
+
+/** Clicks an element and returns the event, so its default action can be checked. */
+const click = (element) => {
+  const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+  element.dispatchEvent(event);
+  return event;
+};
 
 test("a bound text value updates when its data changes", async () => {
   materia.render(
@@ -67,4 +75,67 @@ test("get, set, and update keep their v1 data semantics", () => {
   assert.equal(materia.get("user.profile.age"), 30);
   assert.equal(materia.get("user.profile.city"), "Paris");
   assert.equal(materia.get("missing.path"), "");
+});
+
+test("handlers for the same event run in the order they were registered", async () => {
+  const calls = [];
+  materia.render(
+    new el.Div({
+      id: "outer",
+      click: () => calls.push("outer"),
+      children: [
+        new el.Button({ id: "first", click: () => calls.push("first") }),
+        new el.Button({ id: "second", click: () => calls.push("second") }),
+      ],
+    }),
+    "#app"
+  );
+
+  $("#second").click();
+  await flush();
+
+  assert.deepEqual(calls, ["outer", "second"]);
+});
+
+test("a click handler leaves the default action alone unless preventDefault asks otherwise", async () => {
+  materia.render(new el.A({ id: "follow", href: "#follow", click: () => {} }), "#app");
+  materia.render(
+    new el.A({ id: "stay", href: "#stay", click: () => {}, preventDefault: "click" }),
+    "#app"
+  );
+
+  assert.equal(click($("#follow")).defaultPrevented, false);
+  assert.equal(click($("#stay")).defaultPrevented, true);
+  await flush();
+});
+
+test("preventDefault still works when a v2 handler runs first", async () => {
+  const calls = [];
+  materia.render(new v2.Div({ __clickOutside: () => calls.push("v2 outside") }), "#app");
+  materia.render(
+    new el.A({
+      id: "mixed",
+      href: "#mixed",
+      click: () => calls.push("v1 link"),
+      preventDefault: "click",
+    }),
+    "#app"
+  );
+
+  // Checked before any waiting, because the browser follows the link right away
+  assert.equal(click($("#mixed")).defaultPrevented, true);
+
+  await flush();
+  assert.deepEqual(calls, ["v2 outside", "v1 link"]);
+});
+
+test("a legacy `clickOutside` handler runs for clicks anywhere on the page", async () => {
+  let clicks = 0;
+  materia.render(new el.Div({ id: "panel", clickOutside: () => clicks++ }), "#app");
+
+  const event = click(document.body);
+  await flush();
+
+  assert.equal(clicks, 1);
+  assert.equal(event.defaultPrevented, false);
 });
