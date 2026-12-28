@@ -5,7 +5,7 @@ A lightweight JavaScript framework for rendering both server-side and client-sid
 ![npm](https://img.shields.io/npm/v/materiajs)
 ![license](https://img.shields.io/npm/l/materiajs)
 
-> **Materia v2 is rolling out gradually.** This README documents the v2 syntax. The v1 syntax still works unchanged, and its documentation lives in [`v1/README.md`](v1/README.md). See [Migrating from v1](#migrating-from-v1) for how the two relate.
+> **Materia 2.0 adds the v2 syntax alongside v1.** This README documents the v2 syntax. The v1 syntax still works and will be removed in 3.0; its documentation lives in [`v1/README.md`](v1/README.md). See [Migrating from v1](#migrating-from-v1) for how the two relate.
 
 ## Table of Contents
 
@@ -454,7 +454,12 @@ As with `Bind`, imports can be a single value, an array, or an object, and each 
 
 **Materia always prevents the default action of events it handles.** Adding `__click` to a link stops navigation, and adding `__submit` to a form stops it from submitting. Materia assumes that if you have asked it to handle an event, you want to handle it completely. To keep the browser's default behavior, don't attach a Materia handler to that event.
 
-The exception is `__clickOutside`: the clicks it reacts to belong to other elements, so their default actions are left alone.
+There are two exceptions:
+
+- `__clickOutside`: the clicks it reacts to belong to other elements, so their default actions are left alone.
+- `__reset`: the form still clears its fields.
+
+Take care with `__keydown` on text fields. Without a key, it prevents every key press, so nothing can be typed. Use `__input` to react to typing, or name the key you want to handle, such as `"__keydown:Enter"`.
 
 ### Special Events
 
@@ -462,7 +467,31 @@ The exception is `__clickOutside`: the clicks it reacts to belong to other eleme
 - `__keydown:Key` runs when a specific key is pressed inside the element, such as `"__keydown:Enter"` or `"__keydown:Escape"`.
 - `__load` runs once the element is in the page.
 
-DOM mutation events (`childList`, `attributes:*`, `characterData`) are not yet part of the v2 syntax; they remain available through the v1 elements.
+### Mutation Events
+
+Two events react to changes in the DOM itself, whatever caused them:
+
+- `"__attributes:name"` runs when that attribute changes on the element, such as `"__attributes:open"` or `"__attributes:data-active"`.
+- `__childList` runs when children are added directly to the element. It does not run when children are only removed.
+
+Their handlers receive the same object as other events, with `mutation` (the browser's [`MutationRecord`](https://developer.mozilla.org/en-US/docs/Web/API/MutationRecord)) in place of `event`. They can be wrapped with `Handle` too:
+
+```js
+new Details({
+  $children: [new Summary("Shipping"), new P("Orders ship within two days.")],
+  "__attributes:open": Handle("Shipping", ({ target, imports: topic }) => {
+    if (target.open) console.log(`Opened ${topic}`);
+  }),
+});
+
+new Ul({
+  __childList: ({ target, mutation }) => {
+    console.log(`${mutation.addedNodes.length} added to`, target);
+  },
+});
+```
+
+A handler that changes the attribute it watches runs again for its own change, so check the value before setting it.
 
 ## Values That Wait Until In View
 
@@ -575,11 +604,11 @@ console.log(state.inViewEntries); // InView values a server-rendered page hands 
 
 ## Migrating from v1
 
-v2 is being rolled out gradually. Nothing is removed in this release:
+2.0 adds the v2 syntax and keeps v1 working, so you can migrate gradually:
 
 - `materiajs/elements` still exports the v1 elements, with all of the v1 syntax documented in [`v1/README.md`](v1/README.md).
 - The `MateriaJS` class renders v1 and v2 elements side by side; each element is handled by the syntax of the library it came from. You can migrate one view or component at a time.
-- The v1 syntax is marked for deprecation in the source and will be removed in a future major version.
+- The v1 syntax is deprecated and will be removed in 3.0.
 
 To migrate a view, switch its element import to `materiajs/v2/elements` and update its syntax:
 
@@ -599,7 +628,9 @@ To migrate a view, switch its element import to `materiajs/v2/elements` and upda
 | `"keydown:Enter": handler` | `"__keydown:Enter": handler` |
 | `(target, pipe, elements, event) => ...` | `({ target, event, imports, elements, materiajs }) => ...` |
 | event `pipe: { fn: "/fn.js" }` | `__click: Handle(Import(fn, "/fn.js"), handler)` |
-| `preventDefault: "click"` | Not needed; Materia always prevents the default for events it handles |
+| `"attributes:open": (target, pipe, mutation) => ...` | `"__attributes:open": ({ target, mutation, imports }) => ...` |
+| `childList: handler` | `__childList: handler` |
+| `preventDefault: "click"` | Not needed; Materia prevents the default for events it handles (see [Default Actions](#default-actions)) |
 | `if: condition` | Leave the element out of `$children`, or return `[]` from a bound `$children` handler |
 | `"data-vclass": "fade-in", "data-vclass-margin": "50px"` | `$classList: [InView("fade-in", { margin: "50px" })]` |
 

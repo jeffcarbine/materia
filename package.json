@@ -1,6 +1,6 @@
 {
   "name": "materiajs",
-  "version": "1.8.8",
+  "version": "2.0.0",
   "description": "Server-side and client-side framework for building lightweight websites and apps",
   "type": "module",
   "exports": {
@@ -11,6 +11,15 @@
     "./attributes": "./attributes.js",
     "./validProps": "./validProps.js"
   },
+  "files": [
+    "materia.js",
+    "engine.js",
+    "elements.html.js",
+    "elements-v2.html.js",
+    "attributes.js",
+    "validProps.js",
+    "v1/README.md"
+  ],
   "scripts": {
     "test": "node --test \"test/**/*.test.js\""
   },

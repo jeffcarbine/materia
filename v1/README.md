@@ -1,6 +1,6 @@
 # Materia
 
-> **These are the Materia v1 docs.** v1 syntax still works, but it is deprecated in favor of v2. See the [main README](../README.md) for v2 syntax and migration guidance.
+> **These are the Materia v1 docs.** v1 syntax still works, but it is deprecated in favor of v2 and will be removed in 3.0. See the [main README](../README.md) for v2 syntax and migration guidance.
 
 A lightweight JavaScript framework for rendering both server-side and client-side HTML.
 
@@ -886,7 +886,7 @@ const input = new Input({
 ```js
 const container = new Div({
   childList: (target, pipe, mutation) => {
-    // Triggered when child elements are added or removed
+    // Triggered when child elements are added
     console.log("Children changed:", mutation);
   },
   "attributes:class": (target, pipe, mutation) => {
@@ -898,10 +898,8 @@ const container = new Div({
 
 Available mutation events:
 
-- `childList` - Child elements added/removed
-- `attributes` - Any attribute changed
+- `childList` - Child elements added (not triggered by removals alone)
 - `attributes:attributeName` - Specific attribute changed (e.g., `attributes:class`)
-- `characterData` - Text content changed
 
 ## Debugging
 
