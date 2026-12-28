@@ -3368,7 +3368,7 @@ class MateriaJS {
       // enter script-data-escaped state. The inserted backslash is a valid
       // (no-op) JS string escape, so JSON.parse still reconstructs the
       // original characters at runtime.
-      .replace(/<\/script/gi, "<\\/script")
+      .replace(/<\/(script)/gi, "<\\/$1")
       .replace(/<!--/g, "<\\!--");
   }
 

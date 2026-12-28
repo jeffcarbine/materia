@@ -4,6 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
 import MateriaJS, { Bind, Import, Handle, BIND_MARKER, HANDLE_MARKER } from "materiajs";
 import { greet } from "./fixtures/greeter.js";
 import * as v2 from "materiajs/v2/elements";
@@ -247,4 +248,30 @@ test("a null value leaves the property unset", () => {
 test("$tagName overrides the tag, and an element without a tag renders as a div", () => {
   assert.equal(materia.render(new v2.Div({ $tagName: "section" })), "<!DOCTYPE html><section></section>");
   assert.equal(materia.render(new v2.Element({})), "<!DOCTYPE html><div></div>");
+});
+
+test("page data containing script tags or HTML comments reaches the browser unchanged", () => {
+  const bio = 'Hi </script><script>alert("x")</script> </SCRIPT > <!-- <script> unclosed';
+  const page = new MateriaJS({});
+  page.set("bio", bio);
+
+  const html = page.render(
+    new v2.Html({
+      $children: [
+        new v2.Head({ $children: [new v2.Title("Bio")] }),
+        new v2.Body({ $children: [new v2.P("Still here")] }),
+      ],
+    })
+  );
+
+  // Parse the page as a browser would: unescaped data ends the script early
+  const { document } = new JSDOM(html).window;
+  const scripts = document.querySelectorAll("body script");
+  assert.equal(scripts.length, 1, "the data should not create extra script tags");
+
+  const startup = scripts[0].textContent;
+  assert.match(startup, /Materia\.loadHandler\(\);\s*$/, "the startup script should be complete");
+
+  const [literal] = startup.match(/(?<=const data = )JSON\.parse\(".*"\)(?=;)/);
+  assert.equal(new Function(`return ${literal}`)().bio, bio);
 });
