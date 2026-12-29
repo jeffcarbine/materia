@@ -39,17 +39,17 @@ const handledata = async (Materia, key, data) => {
 
 const viewCache = new Map();
 
-export default async (app, appProps) => {
+export default async (app, appProps, options = {}) => {
   app.engine("html.js", (filePath, data, callback) => {
     if (viewCache.has(filePath)) {
       const cachedView = viewCache.get(filePath);
-      renderView(cachedView, data, appProps, callback);
+      renderView(cachedView, data, appProps, callback, options);
     } else {
       import(filePath)
         .then(async (view) => {
           viewCache.set(filePath, view);
 
-          renderView(view, data, appProps, callback);
+          renderView(view, data, appProps, callback, options);
         })
         .catch((err) => {
           console.error(err);
@@ -67,15 +67,32 @@ export default async (app, appProps) => {
   app.get("/materiajs/elements", (req, res) => {
     res.sendFile(path.join(__dirname, "elements.html.js"));
   });
+  app.get("/materiajs/v2/elements", (req, res) => {
+    res.sendFile(path.join(__dirname, "elements-v2.html.js"));
+  });
   app.get("/materiajs/attributes", (req, res) => {
     res.sendFile(path.join(__dirname, "attributes.js"));
   });
+  // TODO(v3): Keep both routes through the slow rollout; consolidate only
+  // after client imports no longer depend on the legacy attributes route.
+  app.get("/materiajs/validProps", (req, res) => {
+    res.sendFile(path.join(__dirname, "validProps.js"));
+  });
 };
 
-const renderView = async (view, _data, appProps = {}, callback) => {
-  const Materia = new MateriaJS();
+const renderView = async (view, _data, appProps = {}, callback, options = {}) => {
+  const Materia = new MateriaJS({ inView: options.inView });
 
-  const viewProps = view.data || view.props || {};
+  let viewProps = view.data || view.props || {};
+
+  // check before merging: spreading a non-object (e.g. a string) would
+  // silently turn its characters into data keys
+  if (typeof viewProps !== "object") {
+    console.error(
+      `Error in data: Expected an object, but got ${typeof viewProps}.`
+    );
+    viewProps = {};
+  }
 
   const props = { ...viewProps, ...appProps };
 
@@ -87,24 +104,14 @@ const renderView = async (view, _data, appProps = {}, callback) => {
   // and add all of the viewProps to the _data under the materia key
   _data.materia = {};
 
-  if (props) {
-    if (typeof props === "object") {
-      for (const key in props) {
-        const propsData =
-          typeof props[key] === "function"
-            ? await props[key](_data)
-            : props[key];
+  for (const key in props) {
+    const propsData =
+      typeof props[key] === "function" ? await props[key](_data) : props[key];
 
-        await handledata(Materia, key, propsData);
+    await handledata(Materia, key, propsData);
 
-        // and then set the data on the _data.materia object as well
-        _data.materia[key] = propsData;
-      }
-    } else {
-      console.error(
-        `Error in data: Expected an object, but got ${typeof config}.`
-      );
-    }
+    // and then set the data on the _data.materia object as well
+    _data.materia[key] = propsData;
   }
 
   const html = Materia.render(view.default(_data));

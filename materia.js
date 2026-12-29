@@ -1,5 +1,6 @@
 // Import all the elements
 import * as elements from "materiajs/elements";
+import * as elements_v2 from "materiajs/v2/elements";
 import {
   validAttributes,
   validEvents,
@@ -30,6 +31,82 @@ if (isServer) {
   document = window.document;
 }
 
+const IMPORT_MARKER = Symbol.for("materiaImport");
+const BIND_MARKER = Symbol.for("materiaBind");
+const HANDLE_MARKER = Symbol.for("materiaHandle");
+const INVIEW_MARKER = Symbol.for("materiaInView");
+// marks the stand-in object that renders an InView `$children` item
+const INVIEW_PLACEHOLDER = Symbol("materiaInViewPlaceholder");
+// marks an InView value with nothing to show yet (dropped from collections)
+const INVIEW_OMIT = Symbol("materiaInViewOmit");
+
+export { BIND_MARKER, HANDLE_MARKER, INVIEW_MARKER };
+
+export function Import(component, path) {
+  return {
+    [IMPORT_MARKER]: true,
+    component,
+    path,
+  };
+}
+
+// parameters are flexible, so you don't have to pass null parameters if one or more are not needed.
+// passing just the first defaults to the simplest handler case
+export function Bind(binding, importsOrHandler, handler) {
+  if (importsOrHandler === undefined && handler === undefined) {
+    return {
+      [BIND_MARKER]: true,
+      binding,
+      imports: null,
+      handler: ({ data }) => data,
+    };
+  }
+
+  if (typeof importsOrHandler === "function") {
+    return {
+      [BIND_MARKER]: true,
+      binding,
+      imports: null,
+      handler: importsOrHandler,
+    };
+  }
+
+  return {
+    [BIND_MARKER]: true,
+    binding,
+    imports: importsOrHandler,
+    handler,
+  };
+}
+
+/**
+ * Wraps a v2 event handler, optionally with imports, the same way `Bind`
+ * wraps a binding handler. A bare function on a `__` event key is treated as
+ * `Handle(fn)`.
+ * @param {*|Function} importsOrHandler - The imports, or the handler when no imports are needed.
+ * @param {Function} [handler] - The handler, called with `{ target, event, imports, elements, materiajs }`.
+ * @returns {Object} A marked handle object.
+ */
+export function Handle(importsOrHandler, handler) {
+  if (handler === undefined && typeof importsOrHandler === "function") {
+    return { [HANDLE_MARKER]: true, imports: null, handler: importsOrHandler };
+  }
+
+  return { [HANDLE_MARKER]: true, imports: importsOrHandler ?? null, handler };
+}
+
+/**
+ * Holds a v2 value back until its element scrolls into view.
+ * @param {*} value - The value to apply once the element is in view.
+ * @param {Object} [options] - `initial` (shown until then), `margin`
+ *   (IntersectionObserver rootMargin), `threshold`, and `once` (default true;
+ *   false reverts the value when the element leaves the viewport).
+ * @returns {Object} A marked InView object.
+ */
+export function InView(value, options = {}) {
+  return { [INVIEW_MARKER]: true, value, options: { ...options } };
+}
+
 /**
  * The main MateriaJS class.
  * @class Materia
@@ -41,6 +118,10 @@ if (isServer) {
  */
 class MateriaJS {
   constructor(params) {
+    if (params?.inView) {
+      this.#inViewDefaults = { ...this.#inViewDefaults, ...params.inView };
+    }
+
     if (!isServer) {
       // Get the data and handlers from the params
       const { data, handlers, triggers, delegate } = params;
@@ -56,6 +137,11 @@ class MateriaJS {
 
       // Add all pipes to the unimported list and schedule idle pipe importing
       this.#initializeUnimportedPipes();
+
+      // Pick up InView values from a server-rendered page
+      if (params.inViewEntries) {
+        this.#v2HydrateInView(params.inViewEntries);
+      }
     }
   }
 
@@ -650,6 +736,8 @@ class MateriaJS {
       handlers: this.#handlers,
       triggers: this.#triggers,
       delegate: this.#delegate,
+      inView: this.#inViewDefaults,
+      inViewEntries: this.#inViewRegistry,
     };
   }
 
@@ -680,6 +768,10 @@ class MateriaJS {
    * @returns {void}
    */
   #setElementAttribute(element, key, value, depth = 0) {
+    // TODO(v3): Legacy v1 setter for unprefixed `textContent`, `innerHTML`,
+    // `child`, `children`, `prepend`, and `append`; v2 uses
+    // `#setElementAttribute_v2` with `$` properties and `$children` only.
+
     // there is no element in the DOM to set this value to
     if (!element) return;
 
@@ -698,6 +790,75 @@ class MateriaJS {
     } else if (key === "append") {
       this.#appendChild(element, value, depth);
     }
+  }
+
+  #setElementAttribute_v2(element, key, value, depth = 0) {
+    if (value === null) return;
+
+    if (this.#isInView(value)) {
+      this.#v2RegisterInView(element, key, value, depth);
+      return;
+    }
+
+    value = this.#v2ProcessBindableValue(element, key, value, depth);
+
+    this.#v2ApplyValue(element, key, value, depth);
+  }
+
+  /**
+   * Writes an already-processed v2 value to the element (no Bind or InView
+   * registration).
+   * @param {Element} element - The element.
+   * @param {string} key - The property or attribute key.
+   * @param {*} value - The evaluated value.
+   * @param {number} depth - The render depth.
+   */
+  #v2ApplyValue(element, key, value, depth = 0) {
+    if (key === "$textContent") {
+      this.#setTextContent(element, value);
+    } else if (key === "$innerHTML") {
+      this.#setInnerHTML(element, value);
+    } else if (key === "$children") {
+      // `#setChildren` only clears when element children exist, so clear
+      // text-only content here to avoid appending on every update
+      if (element.hasChildNodes() && element.children.length === 0) {
+        this.#clearChildren(element);
+      }
+      this.#setChildren(element, "children", value, depth);
+    } else if (key === "$style") {
+      this.#setStyle(element, value);
+    } else if (key === "$dataset" && typeof value === "object") {
+      Object.assign(element.dataset, value);
+    } else if (key === "$classList" && Array.isArray(value)) {
+      element.className = "";
+      const classes = value
+        .filter((className) => className && typeof className === "string")
+        .flatMap((className) => className.split(/\s+/))
+        .filter(Boolean);
+      if (classes.length > 0) {
+        element.classList.add(...classes);
+      }
+    } else if (key.startsWith("$")) {
+      element[key.slice(1)] = value;
+    } else if (validAttributes.includes(key) || this.#isDataAttribute_v2(key)) {
+      this.#setAttribute(element, this.#attributeName_v2(key), value);
+    }
+  }
+
+  #isDataAttribute_v2(key) {
+    return key.startsWith("data-") || /^data[A-Z]/.test(key);
+  }
+
+  #attributeName_v2(key) {
+    if (!/^data[A-Z]/.test(key)) return key;
+
+    return (
+      "data-" +
+      key
+        .slice(4)
+        .replace(/^[A-Z]/, (match) => match.toLowerCase())
+        .replace(/[A-Z]/g, (match) => "-" + match.toLowerCase())
+    );
   }
 
   /**
@@ -885,7 +1046,9 @@ class MateriaJS {
     // Iterate through handlers and add pipes to the unimported list
     for (const binding in this.#handlers) {
       this.#handlers[binding].forEach((handler) => {
-        if (handler.pipe) {
+        // v2 handlers keep their imports in `pipe` in a different shape and
+        // resolve them on demand (`#v2ResolveStoredImports`), so skip them
+        if (handler.pipe && !handler.v2) {
           this.addUnimportedPipe(handler.pipe);
         }
       });
@@ -1028,6 +1191,11 @@ class MateriaJS {
    * @param {Object} handler - The handler to process.
    */
   async #handle(binding, handler) {
+    if (handler.v2 === true) {
+      await this.#handle_v2(binding, handler);
+      return;
+    }
+
     let { element, func, property, pipe, bindings } = handler;
 
     let value;
@@ -1084,6 +1252,63 @@ class MateriaJS {
     this.#setElementAttribute(element, property, value);
   }
 
+  async #handle_v2(binding, handler) {
+    let { element, func, property, pipe, bindings, collectionTemplate } =
+      handler;
+
+    if (typeof func === "string") {
+      func = this.#parseStringifiedFunction(func);
+      handler.func = func;
+    }
+
+    const data = this.#v2GetBindingData(binding, bindings);
+    const imports = await this.#v2ResolveStoredImports(pipe);
+
+    if (collectionTemplate && handler.templateSerialized) {
+      collectionTemplate = await this.#v2ReviveTemplate(collectionTemplate);
+      handler.collectionTemplate = collectionTemplate;
+      handler.templateSerialized = false;
+    }
+
+    if (typeof element === "string") {
+      const query = "[data-handler-id='" + element + "']";
+      element = document.querySelector(query);
+    }
+
+    // The element was removed (e.g. its list re-rendered); drop the handler
+    // so re-renders don't accumulate stale ones
+    if (
+      !(element instanceof Element) ||
+      (!document.body.contains(element) && element.tagName !== "HTML")
+    ) {
+      this.#handlers[binding] = (this.#handlers[binding] || []).filter(
+        (existing) => existing !== handler
+      );
+      return;
+    }
+
+    // a binding inside a hidden top-level InView waits until it is shown
+    if (!collectionTemplate && this.#v2IsInViewHidden(element, property)) {
+      return;
+    }
+
+    const value = collectionTemplate
+      ? this.#v2EvaluateCollectionTemplate(
+          property,
+          collectionTemplate,
+          element,
+          handler.depth
+        )
+      : func({
+          data,
+          imports,
+          elements: elements_v2,
+          materiajs: { Bind, Import, Handle, InView },
+        });
+
+    this.#setElementAttribute_v2(element, property, value);
+  }
+
   /**
    * The delegate object for the event delegation.
    */
@@ -1100,7 +1325,7 @@ class MateriaJS {
    * @param {string} event - The event to add the delegate for
    * @param {Function} func - The function to run when the event is triggered
    */
-  #addEventDelegate(element, event, func, pipe, preventDefault) {
+  #addEventDelegate(element, event, func, pipe, preventDefault, v2Options = null) {
     // first, we need to check what kind of event is being registered
     // -- if it is a load or resize function that are being set to the
     // window, then they need to be handled differently and just get
@@ -1117,12 +1342,21 @@ class MateriaJS {
 
     // if the event is clickOutside, we need to modify the event to click
     // and the target to the document
+    // v2 keeps the element as the target and matches clicks outside it at
+    // dispatch; those clicks belong to other elements, so their default
+    // action is left alone
     if (event === "clickOutside") {
       event = "click";
-      target = "document";
+
+      if (v2Options) {
+        v2Options = { ...v2Options, outside: true };
+        preventDefault = false;
+      } else {
+        target = "document";
+      }
     }
 
-    this.#registerEvent(event, target, pipe, func, preventDefault);
+    this.#registerEvent(event, target, pipe, func, preventDefault, v2Options);
   }
 
   #createEventListener(event) {
@@ -1149,7 +1383,7 @@ class MateriaJS {
    * @param {Function} func - The function to run when the event is triggered
    * @param {boolean} preventDefault - Whether to prevent the default behavior of the event
    */
-  #registerEvent(event, target, pipe, func, preventDefault) {
+  #registerEvent(event, target, pipe, func, preventDefault, v2Options = null) {
     // check to see if the object already has an instance of the event (which, if it does, it means we have already
     // registered an Event Listener for it)
     if (this.#delegate[event] === undefined) {
@@ -1157,7 +1391,7 @@ class MateriaJS {
       this.#delegate[event] = [];
 
       if (!isServer) {
-        this.#createEventListener(event);
+        this.#listenFor(event);
       }
     }
 
@@ -1183,6 +1417,22 @@ class MateriaJS {
 
     if (func.name !== undefined) {
       eventData.name = func.name;
+    }
+
+    if (v2Options) {
+      eventData.v2 = true;
+      if (v2Options.outside) eventData.outside = true;
+      eventData.imports = isServer
+        ? this.#v2SerializeImports(v2Options.imports) ?? null
+        : v2Options.imports ?? null;
+
+      // v2 load handlers take the context object, so adapt them to the
+      // positional calls made by the load paths below
+      if (event === "load" && !isServer) {
+        const handler = func;
+        func = (loadTarget, _pipe, _elements, loadEvent) =>
+          this.#v2RunEventHandler(handler, loadTarget, loadEvent, eventData.imports);
+      }
     }
 
     if (event === "load" && !isServer) {
@@ -1277,22 +1527,17 @@ class MateriaJS {
         eventArr = eventArr.concat(this.#delegate["keydown:" + key]);
       }
 
+      // the browser acts as soon as this function first awaits, so prevent
+      // default actions for every matching handler before running any of them
       for (const eventObj of eventArr) {
-        let { target, func, pipe, preventDefault } = eventObj;
+        if (!eventObj?.preventDefault) continue;
 
-        // if the target is a string, then we need to get the element
-        // and update the delegate
-        if (typeof target === "string") {
-          if (target === "document") {
-            target = document;
-          } else {
-            target = document.querySelector(
-              "[data-delegate-id=" + target + "]"
-            );
-          }
+        const match = this.#getDelegateMatch(event, eventObj);
+        if (match !== false && match.disabled !== true) event.preventDefault();
+      }
 
-          eventObj.target = target;
-        }
+      for (const eventObj of eventArr) {
+        let { func, pipe, preventDefault, v2, imports } = eventObj;
 
         // if the function is a stringified function, we need to parse it
         if (typeof func === "string") {
@@ -1302,7 +1547,7 @@ class MateriaJS {
 
         // check whether the element or its direct parent match
         // the key
-        let match = this.#getMatchingTarget(event, target);
+        let match = this.#getDelegateMatch(event, eventObj);
 
         // set the disabled bool
         let disabled = false;
@@ -1316,9 +1561,15 @@ class MateriaJS {
 
           // run the function and pass the target
           if (!disabled) {
+            // covers handlers an earlier one just added or enabled
             if (preventDefault) event.preventDefault();
 
             try {
+              if (v2) {
+                await this.#v2RunEventHandler(func, match, event, imports);
+                continue;
+              }
+
               if (pipe) pipe = await this.#resolvePipeImports(pipe);
               func(match, pipe, elements, event);
             } catch (error) {
@@ -1330,6 +1581,26 @@ class MateriaJS {
     } catch (error) {
       console.error("Error handling event:", error);
     }
+  }
+
+  /**
+   * Finds the element a delegate applies to for an event, first resolving a
+   * delegate target that is still an id from the server.
+   * @param {Event} event - The browser event.
+   * @param {Object} eventObj - The registered delegate.
+   * @returns {Element|Document|false} The matching element, or false if the event is not for it.
+   */
+  #getDelegateMatch(event, eventObj) {
+    if (typeof eventObj.target === "string") {
+      eventObj.target =
+        eventObj.target === "document"
+          ? document
+          : document.querySelector(`[data-delegate-id=${eventObj.target}]`);
+    }
+
+    return eventObj.outside
+      ? this.#v2GetOutsideTarget(event, eventObj.target)
+      : this.#getMatchingTarget(event, eventObj.target);
   }
 
   loadHandler() {
@@ -1353,6 +1624,11 @@ class MateriaJS {
         if (typeof func === "string") {
           func = this.#parseStringifiedFunction(func);
           delegate.func = func;
+        }
+
+        if (delegate.v2) {
+          this.#v2RunEventHandler(func, target, { type: "load", target }, delegate.imports);
+          return;
         }
 
         func(target, pipe, elements);
@@ -1494,6 +1770,15 @@ class MateriaJS {
         // mutation or if the element exists as a child
         // of the mutation
         if (mutationTarget.nodeType === 1 && mutationTarget === target) {
+          if (funcObj.v2) {
+            try {
+              await this.#v2RunHandler(func, target, { mutation }, funcObj.imports);
+            } catch (error) {
+              console.error("Error executing mutation handler:", error);
+            }
+            return;
+          }
+
           func(mutationTarget, pipe, mutation);
         }
       });
@@ -1505,18 +1790,21 @@ class MateriaJS {
    */
   #enableEventDelegation() {
     for (var event in this.#delegate) {
-      // if it is a mutation, then we don't need to register an event with the document
-      // because mutations are handled below by our mutationObserver
-      if (!this.#isValidMutation(event)) {
-        // then add a new event listener for that event
-        this.#createEventListener(event);
-      } else if (!this.#observingMutations) {
-        // then we need to start observing mutations
-        this.#observeMutations();
+      this.#listenFor(event);
+    }
+  }
 
-        // set the #observingMutations bool to true
-        this.#observingMutations = true;
-      }
+  /**
+   * Starts listening for a delegated event. Mutations share one observer, which
+   * starts with the first mutation handler, even if that is after page load.
+   * @param {string} event - The event or mutation to listen for.
+   */
+  #listenFor(event) {
+    if (!this.#isValidMutation(event)) {
+      this.#createEventListener(event);
+    } else if (!this.#observingMutations) {
+      this.#observeMutations();
+      this.#observingMutations = true;
     }
   }
 
@@ -1592,6 +1880,7 @@ class MateriaJS {
     }
 
     // Check if the template has an "if" property and if it's falsy, return null
+    // TODO(v3): remove the if property
     if (template.hasOwnProperty("if") && !template.if) {
       return null;
     }
@@ -1599,6 +1888,12 @@ class MateriaJS {
     // If the template is a string, return a text node
     if (typeof template === "string") {
       return document.createTextNode(template);
+    }
+
+    // TODO(v3): Make the v2 render path the default after v1 render
+    // compatibility is no longer required.
+    if (template.isV2Element === true) {
+      return this.#render_v2(template, callbackOrQuery, depth);
     }
 
     // Create the element
@@ -1617,6 +1912,7 @@ class MateriaJS {
     const pipe = isServer ? template.pipe : this.#encodePipe(template.pipe);
 
     // Pull out the preventDefault value if there is one
+    // TODO(v3): Deprecate the legacy `preventDefault` prop with the v1 render path.
     const preventDefaults = template.preventDefault
       ? Array.isArray(template.preventDefault)
         ? template.preventDefault
@@ -1627,6 +1923,8 @@ class MateriaJS {
     Object.keys(template).forEach((key) => {
       let value = template[key];
 
+      // TODO(v3): Deprecate unprefixed event keys (`click`), `attributes:*`,
+      // and bare `keydown:*`; v2 uses `__`-prefixed events instead.
       if (
         this.#eventTypes.includes(key) ||
         key.startsWith("attributes:") ||
@@ -1647,6 +1945,8 @@ class MateriaJS {
         }
 
         // If the value is a function and the key isn't an event, it's a binding
+        // TODO(v3): Deprecate function values paired with `binding`/`triggers`/
+        // `pipe`; v2 uses explicit `Bind(...)` and `Import(...)` helpers.
         if (typeof value === "function" && !this.#eventTypes.includes(key)) {
           let binding = template.binding;
           let triggers = template.triggers || [];
@@ -1688,6 +1988,760 @@ class MateriaJS {
         return element;
       }
     }
+  }
+
+  // `render()` handles empty, `if`, and string templates before dispatching here
+  #render_v2(template, callbackOrQuery, depth = 0) {
+    if (template[INVIEW_PLACEHOLDER]) {
+      return this.#v2RenderInViewChild(template[INVIEW_PLACEHOLDER]);
+    }
+
+    const tagName = template.$tagName || template.tagName || "div";
+    const element = document.createElementNS(
+      this.#getNamespace(tagName),
+      tagName
+    );
+
+    Object.keys(template).forEach((key) => {
+      let value = template[key];
+
+      if (
+        key === "isV2Element" ||
+        key === "tagName" ||
+        key === "$tagName" ||
+        key === "$_binding" ||
+        key === "$_imports"
+      ) {
+        return;
+      }
+
+      if (this.#isEventKey_v2(key) && this.#isInView(value)) {
+        console.error(
+          `InView is not supported on event keys; "${key}" was not registered.`
+        );
+        return;
+      }
+
+      if (this.#isEventKey_v2(key)) {
+        if (!element.dataset.delegateId) {
+          element.dataset.delegateId = this.#generateUniqueId();
+        }
+
+        this.#v2AddEventDelegate(element, key.slice(2), value);
+        return;
+      }
+
+      // v2 values are never stringified functions (events and Bind/Handle
+      // carry their own markers), so strings are always rendered as text
+      this.#setElementAttribute_v2(element, key, value, depth);
+    });
+
+    if (isServer && depth === 0) {
+      return this.#handleServerSideRendering(element);
+    } else {
+      if (callbackOrQuery) {
+        if (typeof callbackOrQuery === "function") {
+          callbackOrQuery(element);
+        } else {
+          document.querySelector(callbackOrQuery).appendChild(element);
+        }
+      } else {
+        return element;
+      }
+    }
+  }
+
+  /**
+   * Registers a v2 `__` event. Bare functions are normalized to `Handle(fn)`;
+   * v2 events prevent the default action, except `reset`, so a form that
+   * handles its reset still clears its fields.
+   * @param {Element} element - The element the event is registered on.
+   * @param {string} event - The event name, without the `__` prefix.
+   * @param {Function|Object} value - A handler function or `Handle(...)` object.
+   */
+  #v2AddEventDelegate(element, event, value) {
+    const { handler, imports } = this.#isHandle(value) ? value : Handle(value);
+
+    this.#addEventDelegate(element, event, handler, null, event !== "reset", {
+      imports,
+    });
+  }
+
+  /**
+   * Runs a v2 event handler with the v2 context object.
+   * @param {Function} handler - The event handler.
+   * @param {Element|Document} target - The element the event was registered on.
+   * @param {Event|Object} event - The browser event.
+   * @param {*} imports - The stored `Handle` imports.
+   * @returns {Promise<*>} The handler's return value.
+   */
+  async #v2RunEventHandler(handler, target, event, imports) {
+    return this.#v2RunHandler(handler, target, { event }, imports);
+  }
+
+  /**
+   * Runs a v2 event or mutation handler with its context object.
+   * @param {Function} handler - The handler.
+   * @param {Element|Document} target - The element the handler was registered on.
+   * @param {Object} trigger - What set it off: `{ event }` or `{ mutation }`.
+   * @param {*} imports - The stored `Handle` imports.
+   * @returns {Promise<*>} The handler's return value.
+   */
+  async #v2RunHandler(handler, target, trigger, imports) {
+    return handler({
+      target,
+      ...trigger,
+      imports: (await this.#v2ResolveStoredImports(imports)) ?? null,
+      elements: elements_v2,
+      materiajs: { Bind, Import, Handle, InView },
+    });
+  }
+
+  /**
+   * Matches a v2 `__clickOutside` delegate: the element itself when the event
+   * started outside it, or false.
+   * @param {Event} event - The browser event.
+   * @param {Element} element - The element the delegate was registered on.
+   * @returns {Element|false} The element, or false when the click was inside it.
+   */
+  #v2GetOutsideTarget(event, element) {
+    if (!element || !element.isConnected) return false;
+
+    return element.contains(event.target) ? false : element;
+  }
+
+  /**
+   * Defaults for InView observers; overridable with the constructor's
+   * `inView` option.
+   */
+  #inViewDefaults = { margin: "0px", threshold: 0.1 };
+
+  /**
+   * InView entries per element: `{ property, inView, options, revealed, depth }`.
+   */
+  #inViewEntries = new WeakMap();
+
+  /**
+   * Shared IntersectionObservers, one per `margin|threshold` option set.
+   */
+  #inViewObservers = new Map();
+
+  #isInView(value) {
+    return !!value && value[INVIEW_MARKER] === true;
+  }
+
+  /**
+   * Resolves an InView's options against the instance and built-in defaults.
+   * @param {Object} inView - The InView object.
+   * @returns {{ margin: string, threshold: number, once: boolean }}
+   */
+  #v2InViewOptions(inView) {
+    const { margin, threshold, once } = inView.options;
+    return {
+      margin: margin ?? this.#inViewDefaults.margin,
+      threshold: threshold ?? this.#inViewDefaults.threshold,
+      once: once ?? true,
+    };
+  }
+
+  /**
+   * Elements currently watched for InView values.
+   */
+  #inViewElements = new Set();
+
+  /**
+   * Revealed InView objects per element (consulted when collections are
+   * evaluated, so revealed values survive re-renders).
+   */
+  #inViewRevealed = new WeakMap();
+
+  /**
+   * The key revealed state is tracked by: a server-assigned id for InViews
+   * revived from a server-rendered page, otherwise the object itself.
+   * @param {Object} inView - The InView object.
+   * @returns {string|Object} The identity key.
+   */
+  #v2InViewIdentity(inView) {
+    return inView.id ?? inView;
+  }
+
+  #v2IsRevealed(element, inView) {
+    return !!this.#inViewRevealed.get(element)?.has(this.#v2InViewIdentity(inView));
+  }
+
+  #v2MarkRevealed(element, inView, revealed) {
+    if (!this.#inViewRevealed.has(element)) {
+      this.#inViewRevealed.set(element, new Set());
+    }
+    const set = this.#inViewRevealed.get(element);
+    const identity = this.#v2InViewIdentity(inView);
+    revealed ? set.add(identity) : set.delete(identity);
+  }
+
+  /**
+   * InView entries recorded on the server, by element id, for the page's
+   * startup script.
+   */
+  #inViewRegistry = {};
+
+  /**
+   * Server-assigned ids for InView objects.
+   */
+  #inViewIds = new WeakMap();
+
+  #v2InViewServerId(inView) {
+    if (!this.#inViewIds.has(inView)) {
+      this.#inViewIds.set(inView, this.#generateUniqueId());
+    }
+    return this.#inViewIds.get(inView);
+  }
+
+  /**
+   * Picks up the InView entries a server-rendered page handed over: finds
+   * each element (and child anchor), revives its values, and starts
+   * watching it.
+   * @param {Object} registry - Serialized entries by element id.
+   * @returns {Promise<void>}
+   */
+  async #v2HydrateInView(registry) {
+    for (const id in registry) {
+      const element = document.querySelector(`[data-inview-id="${id}"]`);
+      if (!element) continue;
+
+      for (const record of registry[id]) {
+        const entry = this.#v2InViewEntry(
+          record.kind,
+          record.property,
+          await this.#v2ReviveTemplate(record.inView),
+          record.depth,
+          await this.#v2ReviveTemplate(record.template)
+        );
+
+        if (record.kind === "child") {
+          entry.anchor = this.#v2FindInViewAnchor(element, record.anchorId);
+          if (!entry.anchor) continue;
+
+          entry.nodes = [];
+          let node = entry.anchor.nextSibling;
+          while (node && entry.nodes.length < record.nodeCount) {
+            entry.nodes.push(node);
+            node = node.nextSibling;
+          }
+        }
+
+        if (this.#v2TrackInView(element, entry)) {
+          this.#v2SetInView(element, entry, true);
+        }
+      }
+    }
+  }
+
+  /**
+   * Finds a server-rendered InView child anchor comment.
+   * @param {Element} element - The parent element.
+   * @param {string} anchorId - The anchor's id.
+   * @returns {Comment|null} The anchor.
+   */
+  #v2FindInViewAnchor(element, anchorId) {
+    const walker = document.createTreeWalker(element, 128 /* SHOW_COMMENT */);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.data === `materia-inview:${anchorId}`) return node;
+    }
+    return null;
+  }
+
+  /**
+   * Whether a top-level InView on this property is currently hidden.
+   * @param {Element} element - The element.
+   * @param {string} property - The property key.
+   * @returns {boolean}
+   */
+  #v2IsInViewHidden(element, property) {
+    return (this.#inViewEntries.get(element) || []).some(
+      (entry) =>
+        entry.kind === "value" && entry.property === property && !entry.revealed
+    );
+  }
+
+  /**
+   * Finds the InView objects in a collection value (not inside other
+   * InViews or Binds).
+   * @param {*} value - The value.
+   * @param {Array} [found] - Accumulator.
+   * @returns {Array} The InView objects.
+   */
+  #v2FindInViews(value, found = []) {
+    if (!value || typeof value !== "object" || this.#isBind(value)) return found;
+    if (this.#isInView(value)) {
+      found.push(value);
+      return found;
+    }
+    Object.values(value).forEach((item) => this.#v2FindInViews(item, found));
+    return found;
+  }
+
+  /**
+   * Creates an InView entry for an element.
+   * @param {string} kind - "value", "collection", or "child".
+   * @param {string} property - The property key.
+   * @param {Object} inView - The InView object.
+   * @param {number} depth - The render depth.
+   * @param {*} [template] - The collection template, for collection/child entries.
+   * @returns {Object} The entry.
+   */
+  #v2InViewEntry(kind, property, inView, depth, template) {
+    return {
+      kind,
+      property,
+      inView,
+      template,
+      options: this.#v2InViewOptions(inView),
+      revealed: false,
+      registered: false,
+      depth,
+    };
+  }
+
+  /**
+   * Starts watching an entry: reveals it right away without
+   * IntersectionObserver; otherwise records it and observes the element.
+   * Does nothing on the server, which renders the initial state only.
+   * @param {Element} element - The element.
+   * @param {Object} entry - The InView entry.
+   * @returns {boolean} Whether the entry was revealed immediately.
+   */
+  #v2TrackInView(element, entry) {
+    if (isServer) {
+      this.#v2RecordInView(element, entry);
+      return false;
+    }
+
+    if (typeof IntersectionObserver !== "function") {
+      entry.revealed = true;
+      this.#v2MarkRevealed(element, entry.inView, true);
+      return true;
+    }
+
+    if (!this.#inViewEntries.has(element)) {
+      this.#inViewEntries.set(element, []);
+    }
+    this.#inViewEntries.get(element).push(entry);
+    this.#inViewElements.add(element);
+    this.#v2InViewObserver(entry.options).observe(element);
+
+    // observing an already-watched element fires no new callback, so an
+    // entry added while the element is visible is revealed right away
+    if (this.#inViewVisible.get(element)?.has(this.#v2InViewKey(entry.options))) {
+      entry.revealed = true;
+      this.#v2MarkRevealed(element, entry.inView, true);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Records an entry in the server registry, marking its element (and, for
+   * a child, its anchor) with an id the browser can find.
+   * @param {Element} element - The element.
+   * @param {Object} entry - The InView entry.
+   */
+  #v2RecordInView(element, entry) {
+    if (!element.dataset.inviewId) {
+      element.dataset.inviewId = this.#generateUniqueId();
+    }
+
+    const record = {
+      kind: entry.kind,
+      property: entry.property,
+      depth: entry.depth,
+      inView: this.#v2SerializeTemplate(entry.inView),
+      template: this.#v2SerializeTemplate(entry.template),
+    };
+
+    if (entry.kind === "child") {
+      entry.anchorId = record.anchorId = this.#generateUniqueId();
+      entry.record = record;
+    }
+
+    (this.#inViewRegistry[element.dataset.inviewId] ||= []).push(record);
+  }
+
+  /**
+   * Option-set keys each element was last seen visible for.
+   */
+  #inViewVisible = new WeakMap();
+
+  #v2InViewKey({ margin, threshold }) {
+    return `${margin}|${threshold}`;
+  }
+
+  /**
+   * Removes an element's InView entries matching a predicate, and stops
+   * observing for option sets no remaining entry uses.
+   * @param {Element} element - The element.
+   * @param {Function} predicate - Selects the entries to remove.
+   */
+  #v2PruneInView(element, predicate) {
+    const entries = this.#inViewEntries.get(element);
+    if (!entries) return;
+
+    const kept = entries.filter((entry) => !predicate(entry));
+    this.#inViewEntries.set(element, kept);
+
+    entries
+      .filter((entry) => predicate(entry))
+      .forEach((entry) => {
+        const key = this.#v2InViewKey(entry.options);
+        if (!kept.some((other) => this.#v2InViewKey(other.options) === key)) {
+          this.#v2InViewObserver(entry.options).unobserve(element);
+          this.#inViewVisible.get(element)?.delete(key);
+        }
+      });
+  }
+
+  /**
+   * Registers a top-level InView value and shows its initial state (or its
+   * value, when revealed immediately).
+   * @param {Element} element - The element.
+   * @param {string} property - The property or attribute key.
+   * @param {Object} inView - The InView object.
+   * @param {number} depth - The render depth.
+   */
+  #v2RegisterInView(element, property, inView, depth) {
+    const entry = this.#v2InViewEntry("value", property, inView, depth);
+    const revealedNow = this.#v2TrackInView(element, entry);
+    this.#v2SetInView(element, entry, revealedNow);
+  }
+
+  /**
+   * Registers an InView found inside a collection value ($classList items,
+   * $style/$dataset values, and similar).
+   * @param {Element} element - The element.
+   * @param {string} property - The property key.
+   * @param {Object} inView - The InView object.
+   * @param {*} template - The whole collection value.
+   * @param {number} depth - The render depth.
+   */
+  #v2RegisterCollectionInView(element, property, inView, template, depth) {
+    // a re-render replaces the template; forget entries from the old one
+    this.#v2PruneInView(
+      element,
+      (entry) =>
+        entry.kind === "collection" &&
+        entry.property === property &&
+        entry.template !== template
+    );
+
+    const entry = this.#v2InViewEntry("collection", property, inView, depth, template);
+    if (this.#v2TrackInView(element, entry)) {
+      this.#v2RegisterInViewBinds(element, entry);
+    }
+  }
+
+  /**
+   * Registers the Binds inside a revealed InView so they update the whole
+   * collection, once per entry.
+   * @param {Element} element - The element.
+   * @param {Object} entry - The InView entry.
+   */
+  #v2RegisterInViewBinds(element, entry) {
+    if (entry.registered) return;
+    entry.registered = true;
+    this.#v2RegisterCollectionBinds(
+      element,
+      entry.property,
+      entry.inView.value,
+      entry.template,
+      entry.depth
+    );
+  }
+
+  /**
+   * Shows or hides an InView entry.
+   * @param {Element} element - The element.
+   * @param {Object} entry - The InView entry.
+   * @param {boolean} revealed - Whether to show the revealed value.
+   */
+  #v2SetInView(element, entry, revealed) {
+    entry.revealed = revealed;
+    this.#v2MarkRevealed(element, entry.inView, revealed);
+
+    if (entry.kind === "child") {
+      this.#v2SetInViewChild(element, entry, revealed);
+      return;
+    }
+
+    if (entry.kind === "collection") {
+      if (revealed) this.#v2RegisterInViewBinds(element, entry);
+      this.#v2ClearProperty(element, entry.property, entry.template);
+      this.#v2ApplyValue(
+        element,
+        entry.property,
+        this.#v2EvaluateBindableCollection(entry.template, element),
+        entry.depth
+      );
+      return;
+    }
+
+    const { property, inView, depth } = entry;
+
+    if (!revealed) {
+      this.#v2ClearProperty(element, property, inView.value);
+    }
+
+    const value = revealed ? inView.value : inView.options.initial;
+    if (value === undefined) return;
+
+    if (revealed && entry.registered) {
+      // Binds inside were registered on the first reveal; only re-apply
+      this.#v2ApplyValue(
+        element,
+        property,
+        this.#isBind(value)
+          ? this.#v2EvaluateBind(value)
+          : this.#v2EvaluateCollectionTemplate(property, value, element, depth),
+        depth
+      );
+      return;
+    }
+
+    if (revealed) entry.registered = true;
+    this.#setElementAttribute_v2(element, property, value, depth);
+  }
+
+  /**
+   * Renders an InView `$children` item: an anchor comment followed by the
+   * item's current content. The parent element is the one watched.
+   * @param {Object} info - `{ element, inView, template, depth }`.
+   * @returns {DocumentFragment} The anchor and content.
+   */
+  #v2RenderInViewChild({ element, inView, template, depth }) {
+    const anchor = document.createComment("materia-inview");
+    const fragment = document.createDocumentFragment();
+    fragment.appendChild(anchor);
+
+    let entry = (this.#inViewEntries.get(element) || []).find(
+      (existing) =>
+        existing.kind === "child" &&
+        this.#v2InViewIdentity(existing.inView) === this.#v2InViewIdentity(inView)
+    );
+
+    if (!entry) {
+      // children were re-rendered; forget items whose anchors are gone
+      this.#v2PruneInView(
+        element,
+        (existing) => existing.kind === "child" && !existing.anchor?.isConnected
+      );
+      entry = this.#v2InViewEntry("child", "$children", inView, depth, template);
+      if (this.#v2TrackInView(element, entry)) {
+        this.#v2RegisterChildBind(element, entry);
+      }
+    }
+
+    entry.anchor = anchor;
+    const content = this.#v2IsRevealed(element, inView)
+      ? inView.value
+      : inView.options.initial;
+    entry.nodes = this.#v2RenderChildContent(content, depth);
+    entry.nodes.forEach((node) => fragment.appendChild(node));
+
+    if (entry.record) {
+      // the server labels the anchor so the browser can find it
+      anchor.data = `materia-inview:${entry.anchorId}`;
+      entry.record.nodeCount = entry.nodes.length;
+    }
+
+    return fragment;
+  }
+
+  /**
+   * Registers a Bind that is an InView `$children` item's value, once.
+   * @param {Element} element - The parent element.
+   * @param {Object} entry - The child entry.
+   */
+  #v2RegisterChildBind(element, entry) {
+    if (entry.registered) return;
+    entry.registered = true;
+    if (this.#isBind(entry.inView.value)) {
+      this.#v2RegisterBind(element, "$children", entry.inView.value, entry.depth, {
+        collectionTemplate: entry.template,
+      });
+    }
+  }
+
+  /**
+   * Renders an InView child's content into DOM nodes.
+   * @param {*} content - Element(s), string(s), or a Bind.
+   * @param {number} depth - The render depth.
+   * @returns {Node[]} The rendered nodes.
+   */
+  #v2RenderChildContent(content, depth) {
+    if (content === undefined) return [];
+    const value = this.#isBind(content) ? this.#v2EvaluateBind(content) : content;
+
+    return (Array.isArray(value) ? value : [value])
+      .filter(Boolean)
+      .map((item) => this.render(item, null, depth + 1))
+      .filter((node) => node !== null);
+  }
+
+  /**
+   * Swaps an InView child's content after its anchor.
+   * @param {Element} element - The parent element.
+   * @param {Object} entry - The child entry.
+   * @param {boolean} revealed - Whether to show the revealed value.
+   */
+  #v2SetInViewChild(element, entry, revealed) {
+    if (!entry.anchor?.isConnected) return;
+    if (revealed) this.#v2RegisterChildBind(element, entry);
+
+    this.#v2RemoveNodes(entry.nodes);
+    entry.nodes = this.#v2RenderChildContent(
+      revealed ? entry.inView.value : entry.inView.options.initial,
+      entry.depth
+    );
+    entry.anchor.after(...entry.nodes);
+  }
+
+  /**
+   * Removes nodes and the handlers and InView watches attached to them.
+   * @param {Node[]} nodes - The nodes.
+   */
+  #v2RemoveNodes(nodes = []) {
+    nodes.forEach((node) => {
+      const handlerIds = this.#elementHandlerMap.get(node);
+      if (handlerIds) {
+        for (const handlerId of handlerIds) {
+          for (const key in this.#handlers) {
+            this.#handlers[key] = this.#handlers[key].filter(
+              (bind) => bind.element !== handlerId
+            );
+          }
+        }
+        this.#elementHandlerMap.delete(node);
+      }
+      this.#v2ForgetInView(node);
+      node.remove();
+    });
+  }
+
+  /**
+   * Stops watching InView elements inside (or equal to) a removed node.
+   * @param {Node} root - The node being removed.
+   */
+  #v2ForgetInView(root) {
+    if (this.#inViewElements.size === 0) return;
+
+    for (const element of this.#inViewElements) {
+      if (root === element || root.contains?.(element)) {
+        for (const entry of this.#inViewEntries.get(element)) {
+          this.#v2InViewObserver(entry.options).unobserve(element);
+        }
+        this.#inViewEntries.delete(element);
+        this.#inViewElements.delete(element);
+      }
+    }
+  }
+
+  /**
+   * Returns the shared observer for an option set, creating it on first use.
+   * @param {{ margin: string, threshold: number }} options - Resolved options.
+   * @returns {IntersectionObserver} The observer.
+   */
+  #v2InViewObserver({ margin, threshold }) {
+    const key = `${margin}|${threshold}`;
+
+    if (!this.#inViewObservers.has(key)) {
+      const observer = new IntersectionObserver(
+        (entries) =>
+          entries.forEach((intersection) =>
+            this.#v2HandleIntersection(key, intersection, observer)
+          ),
+        { rootMargin: margin, threshold }
+      );
+      this.#inViewObservers.set(key, observer);
+    }
+
+    return this.#inViewObservers.get(key);
+  }
+
+  /**
+   * Reveals or hides an element's InView entries for one observer, and stops
+   * watching the element once nothing is left to toggle.
+   * @param {string} key - The observer's option-set key.
+   * @param {IntersectionObserverEntry} intersection - The observer entry.
+   * @param {IntersectionObserver} observer - The observer.
+   */
+  #v2HandleIntersection(key, intersection, observer) {
+    const element = intersection.target;
+    // an element is only observed after its entry list exists
+    const entries = this.#inViewEntries.get(element).filter(
+      (entry) => `${entry.options.margin}|${entry.options.threshold}` === key
+    );
+    const visible =
+      intersection.isIntersecting &&
+      intersection.intersectionRatio >= entries[0]?.options.threshold;
+
+    if (!this.#inViewVisible.has(element)) {
+      this.#inViewVisible.set(element, new Set());
+    }
+    visible
+      ? this.#inViewVisible.get(element).add(key)
+      : this.#inViewVisible.get(element).delete(key);
+
+    entries.forEach((entry) => {
+      if (visible && !entry.revealed) {
+        this.#v2SetInView(element, entry, true);
+      } else if (!visible && entry.revealed && !entry.options.once) {
+        this.#v2SetInView(element, entry, false);
+      }
+    });
+
+    if (entries.every((entry) => entry.revealed && entry.options.once)) {
+      observer.unobserve(element);
+      this.#inViewVisible.get(element).delete(key);
+    }
+  }
+
+  /**
+   * Removes a property's value from an element (used before re-applying an
+   * InView's initial value).
+   * @param {Element} element - The element.
+   * @param {string} property - The property or attribute key.
+   * @param {*} value - The value being removed (needed for `$dataset` keys).
+   */
+  #v2ClearProperty(element, property, value) {
+    if (property === "$textContent" || property === "$innerHTML") {
+      element[property.slice(1)] = "";
+    } else if (property === "$children") {
+      this.#clearChildren(element);
+    } else if (property === "$classList") {
+      element.removeAttribute("class");
+    } else if (property === "$style") {
+      element.removeAttribute("style");
+    } else if (property === "$dataset") {
+      Object.keys(value || {}).forEach((key) => delete element.dataset[key]);
+    } else if (property.startsWith("$")) {
+      element.removeAttribute(property.slice(1).toLowerCase());
+    } else {
+      element.removeAttribute(this.#attributeName_v2(property));
+    }
+  }
+
+  #isHandle(value) {
+    return !!value && value[HANDLE_MARKER] === true;
+  }
+
+  #isEventKey_v2(key) {
+    if (!key.startsWith("__")) return false;
+
+    const eventName = key.slice(2);
+    return (
+      validEvents.includes(eventName) ||
+      eventName.startsWith("keydown:") ||
+      eventName === "childList" ||
+      /^attributes:./.test(eventName)
+    );
   }
 
   /**
@@ -1921,6 +2975,427 @@ class MateriaJS {
     }
   }
 
+  #v2ProcessBindableValue(element, property, value, depth) {
+    if (this.#isBind(value)) {
+      this.#v2RegisterBind(element, property, value, depth);
+      return this.#v2ProcessInViews(
+        element,
+        property,
+        this.#v2EvaluateBind(value),
+        depth
+      );
+    }
+
+    // Static `$children` render one by one, so each child registers its own
+    // Binds on its own element. Only Binds that are direct items of the array
+    // re-render this element's children.
+    if (property === "$children" && Array.isArray(value)) {
+      const directBinds = value.filter((item) => this.#isBind(item));
+
+      directBinds.forEach((bindConfig) =>
+        this.#v2RegisterBind(element, property, bindConfig, depth, {
+          collectionTemplate: value,
+        })
+      );
+
+      return directBinds.length > 0 || value.some((item) => this.#isInView(item))
+        ? this.#v2EvaluateChildrenTemplate(value, element, depth)
+        : value;
+    }
+
+    const inViews = this.#v2FindInViews(value);
+    inViews.forEach((inView) =>
+      this.#v2RegisterCollectionInView(element, property, inView, value, depth)
+    );
+
+    if (this.#v2ContainsBind(value)) {
+      this.#v2RegisterCollectionBinds(element, property, value, value, depth);
+    }
+
+    return inViews.length > 0 || this.#v2ContainsBind(value)
+      ? this.#v2EvaluateBindableCollection(value, element)
+      : value;
+  }
+
+  #isBind(value) {
+    return value && value[BIND_MARKER] === true;
+  }
+
+  /**
+   * Handles InView values inside an evaluated value (e.g. a Bind handler's
+   * result) without registering any Binds.
+   * @param {Element} element - The element.
+   * @param {string} property - The property key.
+   * @param {*} value - The evaluated value.
+   * @param {number} depth - The render depth.
+   * @returns {*} The value with InViews resolved.
+   */
+  #v2ProcessInViews(element, property, value, depth) {
+    if (property === "$children" && Array.isArray(value)) {
+      return value.some((item) => this.#isInView(item))
+        ? this.#v2EvaluateChildrenTemplate(value, element, depth)
+        : value;
+    }
+
+    const inViews = this.#v2FindInViews(value);
+    inViews.forEach((inView) =>
+      this.#v2RegisterCollectionInView(element, property, inView, value, depth)
+    );
+    return inViews.length > 0
+      ? this.#v2EvaluateBindableCollection(value, element)
+      : value;
+  }
+
+  /**
+   * Evaluates the direct Bind items of a `$children` array, leaving child
+   * elements untouched so they register their own Binds when rendered.
+   * @param {Array} template - The `$children` array.
+   * @returns {Array} The children, with direct Bind results flattened in.
+   */
+  #v2EvaluateChildrenTemplate(template, element, depth = 0) {
+    return template.flatMap((item) => {
+      if (this.#isInView(item)) {
+        return [
+          {
+            isV2Element: true,
+            [INVIEW_PLACEHOLDER]: { element, inView: item, template, depth },
+          },
+        ];
+      }
+
+      if (!this.#isBind(item)) return [item];
+
+      const result = this.#v2EvaluateBind(item);
+      return Array.isArray(result) ? result : [result];
+    });
+  }
+
+  /**
+   * Re-evaluates a stored collection template for a binding update.
+   * @param {string} property - The property the template belongs to.
+   * @param {*} template - The stored template.
+   * @returns {*} The evaluated value.
+   */
+  #v2EvaluateCollectionTemplate(property, template, element, depth) {
+    return property === "$children"
+      ? this.#v2EvaluateChildrenTemplate(template, element, depth)
+      : this.#v2EvaluateBindableCollection(template, element);
+  }
+
+  /**
+   * Serializes a v2 template for the page handed to the browser, keeping Bind
+   * and Handle helpers revivable (JSON would drop their Symbol markers and
+   * functions).
+   * @param {*} value - The template value.
+   * @returns {*} A JSON-safe template.
+   */
+  #v2SerializeTemplate(value) {
+    // functions are only valid as `__` event handlers in v2 templates, so a
+    // bare function is serialized as `Handle(fn)`
+    if (typeof value === "function") return this.#v2SerializeTemplate(Handle(value));
+    if (!value || typeof value !== "object") return value;
+
+    if (this.#isBind(value)) {
+      return {
+        __materiaBind: true,
+        binding: value.binding,
+        imports: this.#v2SerializeImports(value.imports) ?? null,
+        handler: this.#stringifyFunction(value.handler),
+      };
+    }
+
+    if (this.#isHandle(value)) {
+      return {
+        __materiaHandle: true,
+        imports: this.#v2SerializeImports(value.imports) ?? null,
+        handler: this.#stringifyFunction(value.handler),
+      };
+    }
+
+    if (this.#isInView(value)) {
+      const { initial, ...options } = value.options;
+      return {
+        __materiaInView: true,
+        id: this.#v2InViewServerId(value),
+        value: this.#v2SerializeTemplate(value.value),
+        options:
+          initial === undefined
+            ? options
+            : { ...options, initial: this.#v2SerializeTemplate(initial) },
+      };
+    }
+
+    if (Array.isArray(value)) {
+      return value.map((item) => this.#v2SerializeTemplate(item));
+    }
+
+    const processed = {};
+    for (const key in value) {
+      processed[key] = this.#v2SerializeTemplate(value[key]);
+    }
+    return processed;
+  }
+
+  /**
+   * Revives a template serialized by `#v2SerializeTemplate`, loading any
+   * imports its Binds use.
+   * @param {*} value - The serialized template.
+   * @returns {Promise<*>} The template with live Bind and Handle helpers.
+   */
+  async #v2ReviveTemplate(value) {
+    if (!value || typeof value !== "object") return value;
+
+    if (value.__materiaBind === true) {
+      // build the Bind directly: Bind()'s argument handling would mistake a
+      // single imported class or function for the handler
+      return {
+        [BIND_MARKER]: true,
+        binding: value.binding,
+        imports: (await this.#v2ResolveStoredImports(value.imports)) ?? null,
+        handler: this.#parseStringifiedFunction(value.handler),
+      };
+    }
+
+    if (value.__materiaHandle === true) {
+      return Handle(value.imports, this.#parseStringifiedFunction(value.handler));
+    }
+
+    if (value.__materiaInView === true) {
+      const { initial, ...options } = value.options;
+      const inView = InView(
+        await this.#v2ReviveTemplate(value.value),
+        initial === undefined
+          ? options
+          : { ...options, initial: await this.#v2ReviveTemplate(initial) }
+      );
+      // the server id keeps copies of one InView (e.g. in a Bind's template
+      // and in the registry) sharing revealed state
+      inView.id = value.id;
+      return inView;
+    }
+
+    if (Array.isArray(value)) {
+      return Promise.all(value.map((item) => this.#v2ReviveTemplate(item)));
+    }
+
+    const processed = {};
+    for (const key in value) {
+      processed[key] = await this.#v2ReviveTemplate(value[key]);
+    }
+    return processed;
+  }
+
+  #v2ContainsBind(value) {
+    if (!value || typeof value !== "object") return false;
+    if (this.#isBind(value)) return true;
+    // Binds inside an InView register when it is revealed
+    if (this.#isInView(value)) return false;
+
+    return Object.values(value).some((item) => this.#v2ContainsBind(item));
+  }
+
+  #v2EvaluateBindableCollection(value, element) {
+    if (this.#isBind(value)) {
+      return this.#v2EvaluateBind(value);
+    }
+
+    if (this.#isInView(value)) {
+      if (this.#v2IsRevealed(element, value)) {
+        return this.#v2EvaluateBindableCollection(value.value, element);
+      }
+      return value.options.initial === undefined
+        ? INVIEW_OMIT
+        : this.#v2EvaluateBindableCollection(value.options.initial, element);
+    }
+
+    if (Array.isArray(value)) {
+      return value
+        .map((item) => this.#v2EvaluateBindableCollection(item, element))
+        .filter((item) => item !== INVIEW_OMIT);
+    }
+
+    if (value && typeof value === "object") {
+      const processed = {};
+      for (const key in value) {
+        const item = this.#v2EvaluateBindableCollection(value[key], element);
+        if (item !== INVIEW_OMIT) processed[key] = item;
+      }
+      return processed;
+    }
+
+    return value;
+  }
+
+  #v2RegisterCollectionBinds(element, property, value, collectionTemplate, depth) {
+    // Binds inside an InView register when it is revealed
+    if (this.#isInView(value)) return;
+
+    if (this.#isBind(value)) {
+      this.#v2RegisterBind(element, property, value, depth, {
+        collectionTemplate,
+      });
+      return;
+    }
+
+    if (!value || typeof value !== "object") return;
+
+    Object.values(value).forEach((item) => {
+      this.#v2RegisterCollectionBinds(
+        element,
+        property,
+        item,
+        collectionTemplate,
+        depth
+      );
+    });
+  }
+
+  #v2EvaluateBind(bindConfig) {
+    const data = this.#v2GetBindingData(bindConfig.binding, bindConfig.binding);
+    const imports = this.#v2ResolveRuntimeImports(bindConfig.imports);
+
+    return bindConfig.handler({
+      data,
+      imports,
+      elements: elements_v2,
+      materiajs: { Bind, Import, Handle, InView },
+    });
+  }
+
+  #v2GetBindingData(binding, bindings) {
+    const bindingsArray = Array.isArray(bindings) ? bindings : [binding];
+
+    if (bindingsArray.length > 1) {
+      return bindingsArray.map((singleBinding) => this.get(singleBinding));
+    }
+
+    return this.get(bindingsArray[0]);
+  }
+
+  #v2RegisterBind(element, property, bindConfig, depth, options = {}) {
+    let handlerElementId;
+
+    if (!element.dataset.handlerId) {
+      handlerElementId = this.#generateUniqueId();
+      element.setAttribute(DATA_HANDLER_ID, handlerElementId);
+    } else {
+      handlerElementId = element.dataset.handlerId;
+    }
+
+    const bindingsArray = Array.isArray(bindConfig.binding)
+      ? bindConfig.binding
+      : [bindConfig.binding];
+
+    bindingsArray.forEach((singleBinding) => {
+      if (!this.#handlers[singleBinding]) {
+        this.#handlers[singleBinding] = [];
+      }
+
+      this.#handlers[singleBinding].push({
+        v2: true,
+        element: handlerElementId,
+        func: isServer ? bindConfig.handler.toString() : bindConfig.handler,
+        property,
+        pipe: isServer
+          ? this.#v2SerializeImports(bindConfig.imports)
+          : bindConfig.imports,
+        bindings: bindingsArray,
+        depth,
+        collectionTemplate:
+          isServer && options.collectionTemplate !== undefined
+            ? this.#v2SerializeTemplate(options.collectionTemplate)
+            : options.collectionTemplate,
+        templateSerialized: isServer && options.collectionTemplate !== undefined,
+      });
+    });
+
+    let handlerIds = this.#elementHandlerMap.get(element);
+    if (!handlerIds) {
+      handlerIds = new Set();
+      this.#elementHandlerMap.set(element, handlerIds);
+    }
+    handlerIds.add(handlerElementId);
+  }
+
+  #v2ResolveRuntimeImports(imports) {
+    if (!imports) return imports;
+
+    if (Array.isArray(imports)) {
+      return imports.map((item) => this.#v2ResolveRuntimeImports(item));
+    }
+
+    if (imports && imports[IMPORT_MARKER] === true) {
+      return imports.component;
+    }
+
+    if (typeof imports === "object") {
+      const processed = {};
+      for (const key in imports) {
+        processed[key] = this.#v2ResolveRuntimeImports(imports[key]);
+      }
+      return processed;
+    }
+
+    return imports;
+  }
+
+  #v2SerializeImports(imports) {
+    if (!imports) return imports;
+
+    if (Array.isArray(imports)) {
+      return imports.map((item) => this.#v2SerializeImports(item));
+    }
+
+    if (imports && imports[IMPORT_MARKER] === true) {
+      return {
+        path: imports.path,
+        componentName:
+          typeof imports.component === "function"
+            ? imports.component.name
+            : imports.component,
+      };
+    }
+
+    if (typeof imports === "object") {
+      const processed = {};
+      for (const key in imports) {
+        processed[key] = this.#v2SerializeImports(imports[key]);
+      }
+      return processed;
+    }
+
+    return imports;
+  }
+
+  async #v2ResolveStoredImports(imports) {
+    if (!imports) return imports;
+
+    if (Array.isArray(imports)) {
+      return Promise.all(
+        imports.map((item) => this.#v2ResolveStoredImports(item))
+      );
+    }
+
+    if (imports && imports[IMPORT_MARKER] === true) {
+      return imports.component;
+    }
+
+    if (imports && imports.path) {
+      const module = await import(imports.path);
+      return module[imports.componentName] || module.default;
+    }
+
+    if (typeof imports === "object") {
+      const processed = {};
+      for (const key in imports) {
+        processed[key] = await this.#v2ResolveStoredImports(imports[key]);
+      }
+      return processed;
+    }
+
+    return imports;
+  }
+
   /**
    * Escapes a string so it can be safely stringified for client side rendering
    * @param {string} str - The string to escape.
@@ -1936,7 +3411,7 @@ class MateriaJS {
       // enter script-data-escaped state. The inserted backslash is a valid
       // (no-op) JS string escape, so JSON.parse still reconstructs the
       // original characters at runtime.
-      .replace(/<\/script/gi, "<\\/script")
+      .replace(/<\/(script)/gi, "<\\/$1")
       .replace(/<!--/g, "<\\!--");
   }
 
@@ -1959,8 +3434,12 @@ class MateriaJS {
         const triggers = JSON.parse("${this.#stringifyObject(this.#triggers)}");
           
         const delegate = JSON.parse("${this.#stringifyObject(this.#delegate)}");
+
+        const inView = JSON.parse("${this.#stringifyObject(this.#inViewDefaults)}");
+
+        const inViewEntries = JSON.parse("${this.#stringifyObject(this.#inViewRegistry)}");
           
-        window.Materia = new MateriaJS({data, handlers, triggers, delegate});
+        window.Materia = new MateriaJS({data, handlers, triggers, delegate, inView, inViewEntries});
 
         Materia.loadHandler();
       `;
@@ -1998,6 +3477,9 @@ class MateriaJS {
     const children = element.childNodes;
 
     Array.from(children).forEach((child) => {
+      // Stop watching InView elements being removed (no-op when none exist)
+      this.#v2ForgetInView(child);
+
       // Remove handlers associated with this child
       const handlerIds = this.#elementHandlerMap.get(child);
       if (handlerIds) {
@@ -2114,6 +3596,9 @@ class MateriaJS {
     } else if (bindingOrElement instanceof Element) {
       const element = bindingOrElement;
 
+      // Stop watching InView elements being removed (no-op when none exist)
+      this.#v2ForgetInView(element);
+
       const asyncDestroy = async () => {
         // Remove any handlers connected to this element
         const handlerIds = this.#elementHandlerMap.get(element);
@@ -2191,6 +3676,12 @@ class MateriaJS {
     for (const event in this.#delegate) {
       this.#delegate[event] = this.#delegate[event].filter((delegate) => {
         let delegateTarget = delegate.target;
+
+        // v1 `clickOutside` handlers belong to the document, not an element
+        if (delegateTarget === "document" || delegateTarget === document) {
+          return true;
+        }
+
         if (typeof delegateTarget === "string") {
           delegateTarget = document.querySelector(
             `[${DATA_DELEGATE_ID}="${delegateTarget}"]`
@@ -2235,6 +3726,7 @@ const DATA_VCLASS = "data-vclass";
 const DATA_VCLASS_OBSERVED = "data-vclass-observed";
 const DEFAULT_IMPORT_MAP = {
   imports: {
+    materiajs: "/materia.js",
     "materiajs/": "/materiajs/",
     "@jeffcarbine/premmio/": "/node_modules/@jeffcarbine/premmio/",
   },
