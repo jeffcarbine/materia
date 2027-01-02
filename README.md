@@ -450,6 +450,28 @@ new Button({
 
 As with `Bind`, imports can be a single value, an array, or an object, and each `Import` path must be a URL the browser can load.
 
+#### Passing Functions and Handlers
+
+Imports can also be functions, including other event handlers. This lets a component run a handler it was given as part of its own. Call it with the context your handler received:
+
+```js
+export class SaveButton extends Button {
+  constructor({ __click, ...props }) {
+    super({
+      ...props,
+      __click: Handle({ given: __click }, (context) => {
+        context.imports.given?.(context);
+        context.target.textContent = "Saved";
+      }),
+    });
+  }
+}
+```
+
+A handler wrapped with `Handle` keeps its own imports when it is passed this way.
+
+Passed functions are sent to the browser as text, so like every handler they must be self-contained. Write them as arrow functions. Use `Import` for functions and classes that rely on the rest of their module; built-in and bound functions can't be passed.
+
 ### Default Actions
 
 **Materia always prevents the default action of events it handles.** Adding `__click` to a link stops navigation, and adding `__submit` to a form stops it from submitting. Materia assumes that if you have asked it to handle an event, you want to handle it completely. To keep the browser's default behavior, don't attach a Materia handler to that event.

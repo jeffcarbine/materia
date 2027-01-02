@@ -34,6 +34,10 @@ if (isServer) {
 const IMPORT_MARKER = Symbol.for("materiaImport");
 const BIND_MARKER = Symbol.for("materiaBind");
 const HANDLE_MARKER = Symbol.for("materiaHandle");
+// Tell a handler's imports apart: as the page's own code gave them, or in the
+// text form a server sends. Symbols can't come from a site's data
+const LIVE_IMPORTS = Symbol("materiaLiveImports");
+const STORED_IMPORTS = Symbol("materiaStoredImports");
 const INVIEW_MARKER = Symbol.for("materiaInView");
 // marks the stand-in object that renders an InView `$children` item
 const INVIEW_PLACEHOLDER = Symbol("materiaInViewPlaceholder");
@@ -62,7 +66,7 @@ export function Bind(binding, importsOrHandler, handler) {
     };
   }
 
-  if (typeof importsOrHandler === "function") {
+  if (handler === undefined && typeof importsOrHandler === "function") {
     return {
       [BIND_MARKER]: true,
       binding,
@@ -830,14 +834,12 @@ class MateriaJS {
     } else if (key === "$dataset" && typeof value === "object") {
       Object.assign(element.dataset, value);
     } else if (key === "$classList" && Array.isArray(value)) {
-      element.className = "";
       const classes = value
         .filter((className) => className && typeof className === "string")
         .flatMap((className) => className.split(/\s+/))
         .filter(Boolean);
-      if (classes.length > 0) {
-        element.classList.add(...classes);
-      }
+      // `className` is read-only on svg elements, so set the attribute
+      element.setAttribute("class", [...new Set(classes)].join(" "));
     } else if (key.startsWith("$")) {
       element[key.slice(1)] = value;
     } else if (validAttributes.includes(key) || this.#isDataAttribute_v2(key)) {
@@ -1078,7 +1080,14 @@ class MateriaJS {
       requestIdleCallback(this.processUnimportedPipes.bind(this));
     } else {
       // Fallback for browsers that do not support requestIdleCallback
-      setTimeout(this.processUnimportedPipes.bind(this), 100);
+      // and give it the deadline an idle callback would
+      setTimeout(() => {
+        const start = Date.now();
+        this.processUnimportedPipes({
+          didTimeout: false,
+          timeRemaining: () => Math.max(0, 50 - (Date.now() - start)),
+        });
+      }, 100);
     }
   }
 
@@ -1262,7 +1271,7 @@ class MateriaJS {
     }
 
     const data = this.#v2GetBindingData(binding, bindings);
-    const imports = await this.#v2ResolveStoredImports(pipe);
+    const imports = await this.#v2ResolveImports(pipe);
 
     if (collectionTemplate && handler.templateSerialized) {
       collectionTemplate = await this.#v2ReviveTemplate(collectionTemplate);
@@ -1424,7 +1433,7 @@ class MateriaJS {
       if (v2Options.outside) eventData.outside = true;
       eventData.imports = isServer
         ? this.#v2SerializeImports(v2Options.imports) ?? null
-        : v2Options.imports ?? null;
+        : this.#v2KeepImports(v2Options.imports);
 
       // v2 load handlers take the context object, so adapt them to the
       // positional calls made by the load paths below
@@ -1515,7 +1524,7 @@ class MateriaJS {
         // if it is the enter key...
         if (key === 13) {
           // .. then we treat it like a click
-          eventArr = eventArr.concat(this.#delegate["click"]);
+          eventArr = eventArr.concat(this.#delegate["click"] ?? []);
         }
       }
 
@@ -1524,7 +1533,7 @@ class MateriaJS {
         let key = event.key;
 
         // add the keydown event to the eventArr
-        eventArr = eventArr.concat(this.#delegate["keydown:" + key]);
+        eventArr = eventArr.concat(this.#delegate["keydown:" + key] ?? []);
       }
 
       // the browser acts as soon as this function first awaits, so prevent
@@ -2091,7 +2100,7 @@ class MateriaJS {
     return handler({
       target,
       ...trigger,
-      imports: (await this.#v2ResolveStoredImports(imports)) ?? null,
+      imports: (await this.#v2ResolveImports(imports)) ?? null,
       elements: elements_v2,
       materiajs: { Bind, Import, Handle, InView },
     });
@@ -2827,7 +2836,11 @@ class MateriaJS {
    * @returns {Function} The parsed function.
    */
   #parseStringifiedFunction(str) {
-    if (this.#isStringifiedFunction(str)) {
+    // Also accept async here, but not in `#isStringifiedFunction`: that one guesses
+    // whether v1 text is code, so widening it would run more of a site's own text.
+    // TODO(v3): Move the async check into `#isStringifiedFunction` once the v1
+    // syntax is gone and nothing has to guess.
+    if (this.#isStringifiedFunction(str) || /^\s*async\b/.test(str)) {
       return new Function(`return (${str})`)();
     }
     throw new Error("Invalid stringified function");
@@ -3157,7 +3170,11 @@ class MateriaJS {
     }
 
     if (value.__materiaHandle === true) {
-      return Handle(value.imports, this.#parseStringifiedFunction(value.handler));
+      // its imports load when it runs, so they stay in their stored form
+      return Handle(
+        { [STORED_IMPORTS]: true, value: value.imports },
+        this.#parseStringifiedFunction(value.handler)
+      );
     }
 
     if (value.__materiaInView === true) {
@@ -3298,7 +3315,7 @@ class MateriaJS {
         property,
         pipe: isServer
           ? this.#v2SerializeImports(bindConfig.imports)
-          : bindConfig.imports,
+          : this.#v2KeepImports(bindConfig.imports),
         bindings: bindingsArray,
         depth,
         collectionTemplate:
@@ -3317,6 +3334,40 @@ class MateriaJS {
     handlerIds.add(handlerElementId);
   }
 
+  /**
+   * Marks a handler's imports for storing in the browser, where they don't have
+   * to be turned into text.
+   * @param {*} imports - The imports of a `Bind` or `Handle`.
+   * @returns {*} What `#v2ResolveImports` takes.
+   */
+  #v2KeepImports(imports) {
+    return imports?.[STORED_IMPORTS]
+      ? imports.value
+      : { [LIVE_IMPORTS]: true, value: imports };
+  }
+
+  /**
+   * Gets a stored handler's imports ready for it to use.
+   * @param {*} imports - Imports from `#v2KeepImports`, or from the server.
+   * @returns {Promise<*>} The imports.
+   */
+  async #v2ResolveImports(imports) {
+    return imports?.[LIVE_IMPORTS]
+      ? this.#v2ResolveRuntimeImports(imports.value)
+      : this.#v2ResolveStoredImports(imports);
+  }
+
+  /**
+   * Makes a `Handle` that was passed to another handler callable. It keeps its
+   * own imports and takes the rest from the context it is called with.
+   * @param {Function} handler - The passed handler.
+   * @param {*} imports - Its imports, ready to use.
+   * @returns {Function} Takes the calling handler's context.
+   */
+  #v2CallableHandle(handler, imports) {
+    return (context) => handler({ ...context, imports: imports ?? null });
+  }
+
   #v2ResolveRuntimeImports(imports) {
     if (!imports) return imports;
 
@@ -3324,8 +3375,15 @@ class MateriaJS {
       return imports.map((item) => this.#v2ResolveRuntimeImports(item));
     }
 
-    if (imports && imports[IMPORT_MARKER] === true) {
+    if (imports[IMPORT_MARKER] === true) {
       return imports.component;
+    }
+
+    if (this.#isHandle(imports)) {
+      return this.#v2CallableHandle(
+        imports.handler,
+        this.#v2ResolveRuntimeImports(imports.imports)
+      );
     }
 
     if (typeof imports === "object") {
@@ -3339,6 +3397,16 @@ class MateriaJS {
     return imports;
   }
 
+  /**
+   * Turns imports into a form that can be sent to the browser as JSON:
+   * - an `Import` becomes `{ path, componentName }`
+   * - a function becomes `{ __materiaFunction }`, its text
+   * - a `Handle` becomes the same, with its `imports`
+   * - an object that happens to look like one of these is wrapped in
+   *   `{ __materiaData }`, so a site's data is never run or loaded
+   * @param {*} imports - The imports of a `Bind` or `Handle`.
+   * @returns {*} What `#v2ResolveStoredImports` takes.
+   */
   #v2SerializeImports(imports) {
     if (!imports) return imports;
 
@@ -3346,13 +3414,24 @@ class MateriaJS {
       return imports.map((item) => this.#v2SerializeImports(item));
     }
 
-    if (imports && imports[IMPORT_MARKER] === true) {
+    if (imports[IMPORT_MARKER] === true) {
       return {
         path: imports.path,
         componentName:
           typeof imports.component === "function"
             ? imports.component.name
-            : imports.component,
+            : imports.component ?? null,
+      };
+    }
+
+    if (typeof imports === "function") {
+      return { __materiaFunction: this.#stringifyFunction(imports) };
+    }
+
+    if (this.#isHandle(imports)) {
+      return {
+        __materiaFunction: this.#stringifyFunction(imports.handler),
+        imports: this.#v2SerializeImports(imports.imports) ?? null,
       };
     }
 
@@ -3361,14 +3440,25 @@ class MateriaJS {
       for (const key in imports) {
         processed[key] = this.#v2SerializeImports(imports[key]);
       }
-      return processed;
+
+      const looksStored =
+        "__materiaFunction" in processed ||
+        "__materiaData" in processed ||
+        ("path" in processed && "componentName" in processed);
+      return looksStored ? { __materiaData: processed } : processed;
     }
 
     return imports;
   }
 
+  /**
+   * Turns imports from the server back into what the handler was given, loading
+   * any modules. See `#v2SerializeImports` for the form they arrive in.
+   * @param {*} imports - The stored imports.
+   * @returns {Promise<*>} The imports.
+   */
   async #v2ResolveStoredImports(imports) {
-    if (!imports) return imports;
+    if (!imports || typeof imports !== "object") return imports;
 
     if (Array.isArray(imports)) {
       return Promise.all(
@@ -3376,24 +3466,45 @@ class MateriaJS {
       );
     }
 
-    if (imports && imports[IMPORT_MARKER] === true) {
-      return imports.component;
+    if ("__materiaFunction" in imports) {
+      const func = this.#v2ReviveFunction(imports.__materiaFunction);
+      return func && "imports" in imports
+        ? this.#v2CallableHandle(
+            func,
+            await this.#v2ResolveStoredImports(imports.imports)
+          )
+        : func;
     }
 
-    if (imports && imports.path) {
+    if (imports.path && "componentName" in imports) {
       const module = await import(imports.path);
       return module[imports.componentName] || module.default;
     }
 
-    if (typeof imports === "object") {
-      const processed = {};
-      for (const key in imports) {
-        processed[key] = await this.#v2ResolveStoredImports(imports[key]);
-      }
-      return processed;
+    const values = imports.__materiaData ?? imports;
+    const processed = {};
+    for (const key in values) {
+      processed[key] = await this.#v2ResolveStoredImports(values[key]);
     }
+    return processed;
+  }
 
-    return imports;
+  /**
+   * Turns a passed function's text back into a function. Some can't be, such as
+   * built-in and bound functions, or a class that extends an imported one.
+   * @param {string} source - The function's text.
+   * @returns {Function|undefined} The function, or undefined after logging why not.
+   */
+  #v2ReviveFunction(source) {
+    try {
+      return new Function(`return (${source})`)();
+    } catch (error) {
+      console.error(
+        `A function passed to a handler can't be used in the browser. Wrap it in Import, or write it as an arrow function: ${source}`,
+        error
+      );
+      return undefined;
+    }
   }
 
   /**

@@ -1,0 +1,260 @@
+{
+  "html": "<!DOCTYPE html><html data-handler-id=\"mtridr5bj7cein\" lang=\"en\"><head><script type=\"importmap\">{\"imports\":{\"materiajs\":\"/materia.js\",\"materiajs/\":\"/materiajs/\",\"@jeffcarbine/premmio/\":\"/node_modules/@jeffcarbine/premmio/\"}}</script></head><body data-handler-id=\"mtrid2ivzok334\" data-theme=\"dark\"><main><h1 id=\"title\" data-handler-id=\"mtridp6i5qmyx6\">Welcome, Ada</h1><p id=\"greeting\" data-handler-id=\"mtrid557uubqvh\">Hello, Ada</p><p id=\"mixed\" data-handler-id=\"mtridcu9uos2ra\">Signed in as Ada!</p><section id=\"panel\" data-handler-id=\"mtridz692nvyjy\" class=\"panel theme-dark\" style=\"color:red;\"><span id=\"static\">static</span><button id=\"greet\" data-delegate-id=\"mtridmpnrebf30\"></button></section><details id=\"more\" data-delegate-id=\"mtridsqz4vhrkh\"></details><p id=\"actions\" data-handler-id=\"mtrid01jvtzne0\">Ada: <button id=\"bare\" data-delegate-id=\"mtrid6t8r2ysfg\"></button><button id=\"say\" data-delegate-id=\"mtriduebbb4g9i\"></button></p><ul id=\"items\" data-handler-id=\"mtrida0gw3069f\"><li>a</li></ul></main><script type=\"module\">\n        const rootUrl = window.location.origin + \"/materia.js\";\n        const MateriaJS = (await import(rootUrl)).default;\n\n        const data = JSON.parse(\"{\\\"user\\\":{\\\"name\\\":\\\"Ada\\\",\\\"theme\\\":\\\"dark\\\",\\\"lang\\\":\\\"en\\\"},\\\"items\\\":[\\\"a\\\"]}\");\n          \n        const handlers = JSON.parse(\"{\\\"user.lang\\\":[{\\\"v2\\\":true,\\\"element\\\":\\\"mtridr5bj7cein\\\",\\\"func\\\":\\\"({ data }) => data\\\",\\\"property\\\":\\\"lang\\\",\\\"pipe\\\":null,\\\"bindings\\\":[\\\"user.lang\\\"],\\\"depth\\\":0,\\\"templateSerialized\\\":false}],\\\"user.theme\\\":[{\\\"v2\\\":true,\\\"element\\\":\\\"mtrid2ivzok334\\\",\\\"func\\\":\\\"({ data }) => data\\\",\\\"property\\\":\\\"dataTheme\\\",\\\"pipe\\\":null,\\\"bindings\\\":[\\\"user.theme\\\"],\\\"depth\\\":1,\\\"templateSerialized\\\":false},{\\\"v2\\\":true,\\\"element\\\":\\\"mtridz692nvyjy\\\",\\\"func\\\":\\\"({ data }) => `theme-${data}`\\\",\\\"property\\\":\\\"$classList\\\",\\\"pipe\\\":null,\\\"bindings\\\":[\\\"user.theme\\\"],\\\"depth\\\":3,\\\"collectionTemplate\\\":[\\\"panel\\\",{\\\"__materiaBind\\\":true,\\\"binding\\\":\\\"user.theme\\\",\\\"imports\\\":null,\\\"handler\\\":\\\"({ data }) => `theme-${data}`\\\"}],\\\"templateSerialized\\\":true},{\\\"v2\\\":true,\\\"element\\\":\\\"mtridz692nvyjy\\\",\\\"func\\\":\\\"({ data }) => (data === \\\\\\\"dark\\\\\\\" ? \\\\\\\"red\\\\\\\" : \\\\\\\"blue\\\\\\\")\\\",\\\"property\\\":\\\"$style\\\",\\\"pipe\\\":null,\\\"bindings\\\":[\\\"user.theme\\\"],\\\"depth\\\":3,\\\"collectionTemplate\\\":{\\\"color\\\":{\\\"__materiaBind\\\":true,\\\"binding\\\":\\\"user.theme\\\",\\\"imports\\\":null,\\\"handler\\\":\\\"({ data }) => (data === \\\\\\\"dark\\\\\\\" ? \\\\\\\"red\\\\\\\" : \\\\\\\"blue\\\\\\\")\\\"}},\\\"templateSerialized\\\":true}],\\\"user.name\\\":[{\\\"v2\\\":true,\\\"element\\\":\\\"mtridp6i5qmyx6\\\",\\\"func\\\":\\\"({ data }) => `Welcome, ${data}`\\\",\\\"property\\\":\\\"$textContent\\\",\\\"pipe\\\":null,\\\"bindings\\\":[\\\"user.name\\\"],\\\"depth\\\":3,\\\"templateSerialized\\\":false},{\\\"v2\\\":true,\\\"element\\\":\\\"mtrid557uubqvh\\\",\\\"func\\\":\\\"({ data, imports: greet }) => greet(data)\\\",\\\"property\\\":\\\"$children\\\",\\\"pipe\\\":{\\\"path\\\":\\\"GREETER_URL\\\",\\\"componentName\\\":\\\"greet\\\"},\\\"bindings\\\":[\\\"user.name\\\"],\\\"depth\\\":3,\\\"collectionTemplate\\\":[{\\\"__materiaBind\\\":true,\\\"binding\\\":\\\"user.name\\\",\\\"imports\\\":{\\\"path\\\":\\\"GREETER_URL\\\",\\\"componentName\\\":\\\"greet\\\"},\\\"handler\\\":\\\"({ data, imports: greet }) => greet(data)\\\"}],\\\"templateSerialized\\\":true},{\\\"v2\\\":true,\\\"element\\\":\\\"mtridcu9uos2ra\\\",\\\"func\\\":\\\"({ data, imports: mark }) => data + mark\\\",\\\"property\\\":\\\"$children\\\",\\\"pipe\\\":\\\"!\\\",\\\"bindings\\\":[\\\"user.name\\\"],\\\"depth\\\":3,\\\"collectionTemplate\\\":[\\\"Signed in as \\\",{\\\"__materiaBind\\\":true,\\\"binding\\\":\\\"user.name\\\",\\\"imports\\\":\\\"!\\\",\\\"handler\\\":\\\"({ data, imports: mark }) => data + mark\\\"}],\\\"templateSerialized\\\":true},{\\\"v2\\\":true,\\\"element\\\":\\\"mtrid01jvtzne0\\\",\\\"func\\\":\\\"({ data }) => `${data}: `\\\",\\\"property\\\":\\\"$children\\\",\\\"pipe\\\":null,\\\"bindings\\\":[\\\"user.name\\\"],\\\"depth\\\":3,\\\"collectionTemplate\\\":[{\\\"__materiaBind\\\":true,\\\"binding\\\":\\\"user.name\\\",\\\"imports\\\":null,\\\"handler\\\":\\\"({ data }) => `${data}: `\\\"},{\\\"isV2Element\\\":true,\\\"classList\\\":{\\\"add\\\":{\\\"__materiaHandle\\\":true,\\\"imports\\\":null,\\\"handler\\\":\\\"(className) => {\\\\n      if (!this.class) {\\\\n        this.class = className;\\\\n      } else if (!this.class.includes(className)) {\\\\n        this.class += ` ${className}`;\\\\n      }\\\\n    }\\\"}},\\\"tagName\\\":\\\"button\\\",\\\"id\\\":\\\"bare\\\",\\\"__click\\\":{\\\"__materiaHandle\\\":true,\\\"imports\\\":null,\\\"handler\\\":\\\"({ target }) => {\\\\n                      target.textContent = \\\\\\\"bare\\\\\\\";\\\\n                    }\\\"}},{\\\"isV2Element\\\":true,\\\"classList\\\":{\\\"add\\\":{\\\"__materiaHandle\\\":true,\\\"imports\\\":null,\\\"handler\\\":\\\"(className) => {\\\\n      if (!this.class) {\\\\n        this.class = className;\\\\n      } else if (!this.class.includes(className)) {\\\\n        this.class += ` ${className}`;\\\\n      }\\\\n    }\\\"}},\\\"tagName\\\":\\\"button\\\",\\\"id\\\":\\\"say\\\",\\\"__click\\\":{\\\"__materiaHandle\\\":true,\\\"imports\\\":\\\"hi\\\",\\\"handler\\\":\\\"({ target, imports }) => {\\\\n                      target.textContent = imports;\\\\n                    }\\\"}}],\\\"templateSerialized\\\":true}],\\\"items\\\":[{\\\"v2\\\":true,\\\"element\\\":\\\"mtrida0gw3069f\\\",\\\"func\\\":\\\"({ data, elements: { Li } }) =>\\\\n                  data.map((item) => new Li({ $textContent: item }))\\\",\\\"property\\\":\\\"$children\\\",\\\"pipe\\\":null,\\\"bindings\\\":[\\\"items\\\"],\\\"depth\\\":3,\\\"templateSerialized\\\":false}]}\");\n\n        const triggers = JSON.parse(\"{}\");\n          \n        const delegate = JSON.parse(\"{\\\"click\\\":[{\\\"target\\\":\\\"mtridmpnrebf30\\\",\\\"func\\\":\\\"({ target, imports: greet }) => {\\\\n                      target.textContent = greet(Materia.get(\\\\\\\"user.name\\\\\\\"));\\\\n                    }\\\",\\\"pipe\\\":null,\\\"preventDefault\\\":true,\\\"v2\\\":true,\\\"imports\\\":{\\\"path\\\":\\\"GREETER_URL\\\",\\\"componentName\\\":\\\"greet\\\"}},{\\\"target\\\":\\\"mtrid6t8r2ysfg\\\",\\\"func\\\":\\\"({ target }) => {\\\\n                      target.textContent = \\\\\\\"bare\\\\\\\";\\\\n                    }\\\",\\\"pipe\\\":null,\\\"preventDefault\\\":true,\\\"v2\\\":true,\\\"imports\\\":null},{\\\"target\\\":\\\"mtriduebbb4g9i\\\",\\\"func\\\":\\\"({ target, imports }) => {\\\\n                      target.textContent = imports;\\\\n                    }\\\",\\\"pipe\\\":null,\\\"preventDefault\\\":true,\\\"v2\\\":true,\\\"imports\\\":\\\"hi\\\"}],\\\"attributes:open\\\":[{\\\"target\\\":\\\"mtridsqz4vhrkh\\\",\\\"func\\\":\\\"({ target, imports: greet }) => {\\\\n                  target.title = greet(\\\\\\\"reader\\\\\\\");\\\\n                }\\\",\\\"pipe\\\":null,\\\"preventDefault\\\":true,\\\"v2\\\":true,\\\"imports\\\":{\\\"path\\\":\\\"GREETER_URL\\\",\\\"componentName\\\":\\\"greet\\\"}}]}\");\n\n        const inView = JSON.parse(\"{\\\"margin\\\":\\\"0px\\\",\\\"threshold\\\":0.1}\");\n\n        const inViewEntries = JSON.parse(\"{}\");\n          \n        window.Materia = new MateriaJS({data, handlers, triggers, delegate, inView, inViewEntries});\n\n        Materia.loadHandler();\n      </script></body></html>",
+  "state": {
+    "data": {
+      "user": {
+        "name": "Ada",
+        "theme": "dark",
+        "lang": "en"
+      },
+      "items": [
+        "a"
+      ]
+    },
+    "handlers": {
+      "user.lang": [
+        {
+          "v2": true,
+          "element": "mtridr5bj7cein",
+          "func": "({ data }) => data",
+          "property": "lang",
+          "pipe": null,
+          "bindings": [
+            "user.lang"
+          ],
+          "depth": 0,
+          "templateSerialized": false
+        }
+      ],
+      "user.theme": [
+        {
+          "v2": true,
+          "element": "mtrid2ivzok334",
+          "func": "({ data }) => data",
+          "property": "dataTheme",
+          "pipe": null,
+          "bindings": [
+            "user.theme"
+          ],
+          "depth": 1,
+          "templateSerialized": false
+        },
+        {
+          "v2": true,
+          "element": "mtridz692nvyjy",
+          "func": "({ data }) => `theme-${data}`",
+          "property": "$classList",
+          "pipe": null,
+          "bindings": [
+            "user.theme"
+          ],
+          "depth": 3,
+          "collectionTemplate": [
+            "panel",
+            {
+              "__materiaBind": true,
+              "binding": "user.theme",
+              "imports": null,
+              "handler": "({ data }) => `theme-${data}`"
+            }
+          ],
+          "templateSerialized": true
+        },
+        {
+          "v2": true,
+          "element": "mtridz692nvyjy",
+          "func": "({ data }) => (data === \"dark\" ? \"red\" : \"blue\")",
+          "property": "$style",
+          "pipe": null,
+          "bindings": [
+            "user.theme"
+          ],
+          "depth": 3,
+          "collectionTemplate": {
+            "color": {
+              "__materiaBind": true,
+              "binding": "user.theme",
+              "imports": null,
+              "handler": "({ data }) => (data === \"dark\" ? \"red\" : \"blue\")"
+            }
+          },
+          "templateSerialized": true
+        }
+      ],
+      "user.name": [
+        {
+          "v2": true,
+          "element": "mtridp6i5qmyx6",
+          "func": "({ data }) => `Welcome, ${data}`",
+          "property": "$textContent",
+          "pipe": null,
+          "bindings": [
+            "user.name"
+          ],
+          "depth": 3,
+          "templateSerialized": false
+        },
+        {
+          "v2": true,
+          "element": "mtrid557uubqvh",
+          "func": "({ data, imports: greet }) => greet(data)",
+          "property": "$children",
+          "pipe": {
+            "path": "GREETER_URL",
+            "componentName": "greet"
+          },
+          "bindings": [
+            "user.name"
+          ],
+          "depth": 3,
+          "collectionTemplate": [
+            {
+              "__materiaBind": true,
+              "binding": "user.name",
+              "imports": {
+                "path": "GREETER_URL",
+                "componentName": "greet"
+              },
+              "handler": "({ data, imports: greet }) => greet(data)"
+            }
+          ],
+          "templateSerialized": true
+        },
+        {
+          "v2": true,
+          "element": "mtridcu9uos2ra",
+          "func": "({ data, imports: mark }) => data + mark",
+          "property": "$children",
+          "pipe": "!",
+          "bindings": [
+            "user.name"
+          ],
+          "depth": 3,
+          "collectionTemplate": [
+            "Signed in as ",
+            {
+              "__materiaBind": true,
+              "binding": "user.name",
+              "imports": "!",
+              "handler": "({ data, imports: mark }) => data + mark"
+            }
+          ],
+          "templateSerialized": true
+        },
+        {
+          "v2": true,
+          "element": "mtrid01jvtzne0",
+          "func": "({ data }) => `${data}: `",
+          "property": "$children",
+          "pipe": null,
+          "bindings": [
+            "user.name"
+          ],
+          "depth": 3,
+          "collectionTemplate": [
+            {
+              "__materiaBind": true,
+              "binding": "user.name",
+              "imports": null,
+              "handler": "({ data }) => `${data}: `"
+            },
+            {
+              "isV2Element": true,
+              "classList": {
+                "add": {
+                  "__materiaHandle": true,
+                  "imports": null,
+                  "handler": "(className) => {\n      if (!this.class) {\n        this.class = className;\n      } else if (!this.class.includes(className)) {\n        this.class += ` ${className}`;\n      }\n    }"
+                }
+              },
+              "tagName": "button",
+              "id": "bare",
+              "__click": {
+                "__materiaHandle": true,
+                "imports": null,
+                "handler": "({ target }) => {\n                      target.textContent = \"bare\";\n                    }"
+              }
+            },
+            {
+              "isV2Element": true,
+              "classList": {
+                "add": {
+                  "__materiaHandle": true,
+                  "imports": null,
+                  "handler": "(className) => {\n      if (!this.class) {\n        this.class = className;\n      } else if (!this.class.includes(className)) {\n        this.class += ` ${className}`;\n      }\n    }"
+                }
+              },
+              "tagName": "button",
+              "id": "say",
+              "__click": {
+                "__materiaHandle": true,
+                "imports": "hi",
+                "handler": "({ target, imports }) => {\n                      target.textContent = imports;\n                    }"
+              }
+            }
+          ],
+          "templateSerialized": true
+        }
+      ],
+      "items": [
+        {
+          "v2": true,
+          "element": "mtrida0gw3069f",
+          "func": "({ data, elements: { Li } }) =>\n                  data.map((item) => new Li({ $textContent: item }))",
+          "property": "$children",
+          "pipe": null,
+          "bindings": [
+            "items"
+          ],
+          "depth": 3,
+          "templateSerialized": false
+        }
+      ]
+    },
+    "triggers": {},
+    "delegate": {
+      "click": [
+        {
+          "target": "mtridmpnrebf30",
+          "func": "({ target, imports: greet }) => {\n                      target.textContent = greet(Materia.get(\"user.name\"));\n                    }",
+          "pipe": null,
+          "preventDefault": true,
+          "v2": true,
+          "imports": {
+            "path": "GREETER_URL",
+            "componentName": "greet"
+          }
+        },
+        {
+          "target": "mtrid6t8r2ysfg",
+          "func": "({ target }) => {\n                      target.textContent = \"bare\";\n                    }",
+          "pipe": null,
+          "preventDefault": true,
+          "v2": true,
+          "imports": null
+        },
+        {
+          "target": "mtriduebbb4g9i",
+          "func": "({ target, imports }) => {\n                      target.textContent = imports;\n                    }",
+          "pipe": null,
+          "preventDefault": true,
+          "v2": true,
+          "imports": "hi"
+        }
+      ],
+      "attributes:open": [
+        {
+          "target": "mtridsqz4vhrkh",
+          "func": "({ target, imports: greet }) => {\n                  target.title = greet(\"reader\");\n                }",
+          "pipe": null,
+          "preventDefault": true,
+          "v2": true,
+          "imports": {
+            "path": "GREETER_URL",
+            "componentName": "greet"
+          }
+        }
+      ]
+    }
+  }
+}
